@@ -1,0 +1,113 @@
+{
+  "theme": "light",
+  "archetype": "Archetype 1 (Organic & Earthy)",
+  "language": "id-ID",
+  "brand": {
+    "name": "Portal Pesantren",
+    "philosophy": "Nuansa Islami Modern. Menggabungkan nilai-nilai kepercayaan, kedamaian (hijau & putih) dengan efisiensi teknologi modern untuk manajemen pendidikan."
+  },
+  "typography": {
+    "fonts": {
+      "heading": "Outfit, sans-serif",
+      "body": "Plus Jakarta Sans, sans-serif",
+      "mono": "JetBrains Mono, monospace"
+    },
+    "scale": {
+      "h1": "text-4xl md:text-5xl lg:text-6xl tracking-tight font-bold text-slate-900",
+      "h2": "text-2xl md:text-3xl lg:text-4xl tracking-tight font-semibold text-slate-900",
+      "h3": "text-xl md:text-2xl font-semibold text-slate-800",
+      "body": "text-base leading-relaxed text-slate-600",
+      "small": "text-sm text-slate-500",
+      "label": "text-xs uppercase tracking-[0.2em] font-semibold text-emerald-700"
+    }
+  },
+  "colors": {
+    "primary": {
+      "DEFAULT": "#065F46",
+      "hover": "#047857",
+      "light": "#D1FAE5",
+      "foreground": "#FFFFFF"
+    },
+    "neutral": {
+      "50": "#F8FAFC",
+      "100": "#F1F5F9",
+      "200": "#E2E8F0",
+      "300": "#CBD5E1",
+      "800": "#1E293B",
+      "900": "#0F172A",
+      "background": "#F8FAFC",
+      "surface": "#FFFFFF",
+      "border": "#E2E8F0"
+    },
+    "accent": {
+      "DEFAULT": "#F59E0B",
+      "hover": "#D97706",
+      "foreground": "#FFFFFF"
+    },
+    "status": {
+      "success": "#10B981",
+      "error": "#EF4444",
+      "warning": "#F59E0B",
+      "info": "#3B82F6"
+    }
+  },
+  "spacing_and_layout": {
+    "global_padding": "p-4 md:p-8 lg:p-12",
+    "landing_page": {
+      "strategy": "Asimetris dan lapang. Gunakan mode grid 'Tetris' (grid-cols-12) untuk bento grid fitur. Berikan ruang nafas yang luas antar section (gap-16 hingga gap-24).",
+      "hero_overlay": "Gunakan gradien putih transparan (bg-white/80) di atas gambar masjid/sekolah untuk menjaga keterbacaan teks yang kontras tinggi."
+    },
+    "dashboard": {
+      "strategy": "Mode 'Control Room'. Sidebar kiri statis (warna hijau gelap atau putih bersih), topbar minimalis, area konten dengan densitas tinggi (gap-4 atau gap-6).",
+      "cards": "Desain flat atau sentuhan neumorphism tipis (shadow-sm, border 1px border-slate-200, rounded-xl). Jangan gunakan bayangan tebal."
+    }
+  },
+  "components_strategy": {
+    "buttons": "Gunakan padding luas (px-6 py-2.5). Border radius 'rounded-lg' atau 'rounded-full' untuk CTA utama. Wajib memiliki transisi hover (hover:-translate-y-0.5 hover:shadow-md).",
+    "forms": "Input dengan border-slate-300, focus:ring-2 focus:ring-emerald-500. Label jelas di atas input.",
+    "otp_input": "Gunakan komponen Shadcn InputOTP untuk 6-digit verifikasi wali santri. Tampilan kotak-kotak tegas dengan focus ring hijau.",
+    "tables": "DataTable dengan header abu-abu terang (bg-slate-50), baris hover (hover:bg-slate-50/50), dan paginasi yang jelas.",
+    "upload_zone": "Area dropzone dashed border untuk upload Excel (Nilai & Santri) disertai progress bar Shadcn saat upload berlangsung."
+  },
+  "motion_guidelines": {
+    "page_transition": "Fade in ringan untuk pergantian halaman.",
+    "hover_states": "Semua elemen interaktif harus memiliki umpan balik visual (perubahan warna, sedikit elevasi).",
+    "lists": "Staggered fade-in (framer-motion) untuk daftar berita dan tabel nilai anak."
+  },
+  "iconography": {
+    "library": "lucide-react",
+    "style": "Stroke width 1.5 atau 2, ukuran standar 20px (w-5 h-5). Hindari ikon solid, gunakan gaya outline yang elegan."
+  },
+  "media_assets": [
+    {
+      "category": "hero_background",
+      "url": "https://images.unsplash.com/photo-1512970648279-ff3398568f77?crop=entropy&cs=srgb&fm=jpg&ixid=M3w4NjA2MDV8MHwxfHNlYXJjaHwzfHxtb2Rlcm4lMjBpc2xhbWljJTIwYXJjaGl0ZWN0dXJlfGVufDB8fHx8MTc4MjAzNzg3NHww&ixlib=rb-4.1.0&q=85",
+      "description": "Masjid putih modern, gunakan sebagai background hero dengan overlay transparan terang.",
+      "placement": "Landing Page -> Hero Section"
+    },
+    {
+      "category": "islamic_pattern_overlay",
+      "url": "https://images.unsplash.com/photo-1719194981461-fa0ec450999e?crop=entropy&cs=srgb&fm=jpg&ixid=M3w4NTYxOTF8MHwxfHNlYXJjaHwxfHxpc2xhbWljJTIwZ2VvbWV0cmljJTIwcGF0dGVybiUyMHNlYW1sZXNzfGVufDB8fHx8MTc4MjAzNzg3OXww&ixlib=rb-4.1.0&q=85",
+      "description": "Pola geometris Islami putih, gunakan dengan opacity sangat rendah (5%) sebagai watermark di bagian background section.",
+      "placement": "Landing Page -> Features/Tentang Section"
+    },
+    {
+      "category": "students_learning",
+      "url": "https://images.pexels.com/photos/19714750/pexels-photo-19714750.jpeg?auto=compress&cs=tinysrgb&dpr=2&h=650&w=940",
+      "description": "Santri/Siswa sedang belajar, untuk visualisasi kegiatan pesantren.",
+      "placement": "Landing Page -> Profil/Berita"
+    }
+  ],
+  "testing": {
+    "rules": "WAJIB menambahkan atribut `data-testid` pada setiap elemen interaktif (button, input, form, link) dengan format kebab-case dan berbasis role. Contoh: `data-testid='login-submit-button'`."
+  },
+  "instructions_to_main_agent": [
+    "Gunakan React (.js) dan Tailwind CSS untuk implementasi frontend.",
+    "Gunakan FastAPI untuk backend dan MongoDB untuk database.",
+    "Pasang font Outfit dan Plus Jakarta Sans via Google Fonts di index.html.",
+    "Gunakan komponen shadcn/ui: button, input, card, table, dialog, input-otp, progress.",
+    "Pastikan seluruh teks antarmuka (UI) menggunakan Bahasa Indonesia penuh.",
+    "Fokus Aha Moment (Tahap 1): Autentikasi OTP Wali Santri, Portal Nilai (Upload Excel oleh Lembaga), dan Dashboard Wali Santri untuk input kode unik & melihat nilai anak.",
+    "Gunakan framework animasi ringan seperti framer-motion untuk micro-interactions atau gunakan Tailwind CSS transitions."
+  ]
+}
