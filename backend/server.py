@@ -263,6 +263,24 @@ class PendaftaranIn(BaseModel):
 class LinkSantriIn(BaseModel):
     kode_unik: str
 
+class AbsensiRowIn(BaseModel):
+    santri_id: str
+    status: Literal["hadir", "izin", "sakit", "alpa"]
+    catatan: Optional[str] = ""
+
+class AbsensiBatchIn(BaseModel):
+    tanggal: str  # YYYY-MM-DD
+    semester: str
+    rows: List[AbsensiRowIn]
+
+class KegiatanIn(BaseModel):
+    judul: str
+    deskripsi: Optional[str] = ""
+    kategori: Literal["ujian", "libur", "khataman", "rapat", "lainnya"]
+    tanggal_mulai: str  # YYYY-MM-DD
+    tanggal_selesai: Optional[str] = None
+    lokasi: Optional[str] = ""
+
 # ---------- Auth Routes ----------
 @api.post("/auth/register")
 async def register(body: RegisterIn):
@@ -637,6 +655,34 @@ async def _build_rapor_pdf(santri_id: str) -> Optional[bytes]:
             story.append(t)
             story.append(Spacer(1, 0.5*cm))
 
+    # Rekap absensi
+    absensi = await db.absensi.find({"santri_id": santri_id}, {"_id": 0}).to_list(1000)
+    if absensi:
+        story.append(Paragraph("Rekap Kehadiran", styles['Heading4']))
+        summary: dict = {}
+        for a in absensi:
+            sem = a.get("semester", "-")
+            s_ = summary.setdefault(sem, {"hadir": 0, "izin": 0, "sakit": 0, "alpa": 0, "total": 0})
+            st = a.get("status", "")
+            if st in s_:
+                s_[st] += 1
+            s_["total"] += 1
+        abs_rows = [["Semester", "Hadir", "Izin", "Sakit", "Alpa", "Total"]]
+        for sem, v in sorted(summary.items()):
+            abs_rows.append([sem, v["hadir"], v["izin"], v["sakit"], v["alpa"], v["total"]])
+        abs_t = Table(abs_rows, colWidths=[6*cm, 2*cm, 2*cm, 2*cm, 2*cm, 2*cm])
+        abs_t.setStyle(TableStyle([
+            ('BACKGROUND', (0,0), (-1,0), colors.HexColor('#065F46')),
+            ('TEXTCOLOR', (0,0), (-1,0), colors.white),
+            ('FONTNAME', (0,0), (-1,0), 'Helvetica-Bold'),
+            ('FONTSIZE', (0,0), (-1,-1), 9),
+            ('ALIGN', (1,0), (-1,-1), 'CENTER'),
+            ('GRID', (0,0), (-1,-1), 0.25, colors.HexColor('#CBD5E1')),
+            ('BOTTOMPADDING', (0,0), (-1,-1), 6), ('TOPPADDING', (0,0), (-1,-1), 6),
+        ]))
+        story.append(abs_t)
+        story.append(Spacer(1, 0.5*cm))
+
     story.append(Spacer(1, 1*cm))
     story.append(Paragraph("<i>Dokumen ini digenerate otomatis oleh Portal Pesantren Al-Hikmah.<br/>Barakallahu fiikum.</i>", label_style))
     doc.build(story)
@@ -880,6 +926,113 @@ async def stats(user: dict = Depends(get_current_user)):
 async def root():
     return {"message": "Portal Pesantren API"}
 
+# ---------- Statistik ----------
+@api.get("/stats/nilai-per-mapel")
+async def stats_nilai_per_mapel(user: dict = Depends(get_current_user)):
+    match = {}
+    if user["role"] == "lembaga":
+        match["lembaga_id"] = user.get("lembaga_id")
+    elif user["role"] == "wali":
+        raise HTTPException(403, "Statistik hanya untuk admin/lembaga")
+    pipeline = [
+        {"$match": match},
+        {"$group": {
+            "_id": "$mata_pelajaran",
+            "rata_rata": {"$avg": "$nilai_akhir"},
+            "jumlah": {"$sum": 1},
+            "min_nilai": {"$min": "$nilai_akhir"},
+            "max_nilai": {"$max": "$nilai_akhir"},
+        }},
+        {"$sort": {"_id": 1}},
+    ]
+    items = await db.nilai.aggregate(pipeline).to_list(500)
+    return [{"mata_pelajaran": i["_id"], "rata_rata": round(i["rata_rata"], 2),
+             "jumlah": i["jumlah"], "min": i["min_nilai"], "max": i["max_nilai"]} for i in items]
+
+# ---------- Absensi ----------
+@api.post("/absensi/batch")
+async def absensi_batch(body: AbsensiBatchIn, user: dict = Depends(require_roles("lembaga", "admin"))):
+    if not body.rows:
+        raise HTTPException(400, "Daftar kehadiran kosong")
+    tgl = body.tanggal.strip()
+    lembaga_id = user.get("lembaga_id")
+    processed, skipped = 0, 0
+    for row in body.rows:
+        santri = await db.santri.find_one({"id": row.santri_id})
+        if not santri:
+            skipped += 1; continue
+        if user["role"] == "lembaga" and santri.get("lembaga_id") != lembaga_id:
+            skipped += 1; continue
+        doc = {
+            "santri_id": row.santri_id, "nis": santri["nis"],
+            "lembaga_id": santri.get("lembaga_id"),
+            "tanggal": tgl, "semester": body.semester,
+            "status": row.status, "catatan": row.catatan or "",
+            "recorded_by": user["email"], "updated_at": now_utc().isoformat(),
+        }
+        await db.absensi.update_one(
+            {"santri_id": row.santri_id, "tanggal": tgl},
+            {"$set": doc}, upsert=True,
+        )
+        processed += 1
+    return {"message": "Absensi tersimpan", "diproses": processed, "dilewati": skipped}
+
+@api.get("/absensi/santri/{santri_id}")
+async def absensi_santri(santri_id: str, user: dict = Depends(get_current_user)):
+    if user["role"] == "wali" and santri_id not in user.get("linked_santri_ids", []):
+        raise HTTPException(403, "Anda tidak memiliki akses")
+    if user["role"] == "lembaga":
+        s = await db.santri.find_one({"id": santri_id})
+        if not s or s.get("lembaga_id") != user.get("lembaga_id"):
+            raise HTTPException(403, "Santri bukan milik lembaga Anda")
+    items = await db.absensi.find({"santri_id": santri_id}, {"_id": 0}).sort("tanggal", -1).to_list(1000)
+    # summary per semester
+    summary: dict = {}
+    for a in items:
+        sem = a.get("semester", "-")
+        s_ = summary.setdefault(sem, {"hadir": 0, "izin": 0, "sakit": 0, "alpa": 0, "total": 0})
+        st = a.get("status", "")
+        if st in s_:
+            s_[st] += 1
+        s_["total"] += 1
+    return {"records": items, "summary": summary}
+
+@api.get("/absensi/lembaga/tanggal/{tanggal}")
+async def absensi_by_date(tanggal: str, user: dict = Depends(require_roles("lembaga", "admin"))):
+    q: dict = {"tanggal": tanggal}
+    if user["role"] == "lembaga":
+        q["lembaga_id"] = user.get("lembaga_id")
+    items = await db.absensi.find(q, {"_id": 0}).to_list(2000)
+    return items
+
+# ---------- Kegiatan (Kalender) ----------
+@api.get("/kegiatan")
+async def list_kegiatan(upcoming_only: bool = False):
+    q: dict = {}
+    if upcoming_only:
+        today = now_utc().date().isoformat()
+        q["tanggal_mulai"] = {"$gte": today}
+    items = await db.kegiatan.find(q, {"_id": 0}).sort("tanggal_mulai", 1).to_list(500)
+    return items
+
+@api.post("/kegiatan")
+async def create_kegiatan(body: KegiatanIn, user: dict = Depends(require_roles("admin"))):
+    doc = body.model_dump()
+    doc["id"] = str(uuid.uuid4())
+    doc["created_by"] = user["email"]
+    doc["created_at"] = now_utc().isoformat()
+    if not doc.get("tanggal_selesai"):
+        doc["tanggal_selesai"] = doc["tanggal_mulai"]
+    await db.kegiatan.insert_one(doc)
+    return {k: v for k, v in doc.items() if k != "_id"}
+
+@api.delete("/kegiatan/{kegiatan_id}")
+async def delete_kegiatan(kegiatan_id: str, _: dict = Depends(require_roles("admin"))):
+    r = await db.kegiatan.delete_one({"id": kegiatan_id})
+    if r.deleted_count == 0:
+        raise HTTPException(404, "Kegiatan tidak ditemukan")
+    return {"message": "Kegiatan dihapus"}
+
 app.include_router(api)
 
 app.add_middleware(
@@ -1011,6 +1164,28 @@ async def seed():
             await db.berita.insert_one({
                 "id": str(uuid.uuid4()), "judul": judul, "ringkasan": ringkasan, "konten": konten,
                 "gambar_url": gambar, "author": "Admin Pusat", "created_at": now_utc().isoformat(),
+            })
+
+    # Seed kegiatan
+    from datetime import date as _date
+    today = now_utc().date()
+    seed_kegiatan = [
+        ("Ujian Semester Ganjil", "ujian", (today + timedelta(days=14)).isoformat(), (today + timedelta(days=25)).isoformat(),
+         "Ujian akhir semester ganjil untuk seluruh jenjang. Persiapan mulai H-7.", "Aula Utama & Ruang Kelas"),
+        ("Khataman Al-Qur'an Akhir Semester", "khataman", (today + timedelta(days=32)).isoformat(), None,
+         "Khataman Al-Qur'an massal seluruh santri tahfizh. Wali dimohon hadir.", "Masjid Al-Hikmah"),
+        ("Libur Semester", "libur", (today + timedelta(days=40)).isoformat(), (today + timedelta(days=54)).isoformat(),
+         "Libur akhir semester ganjil selama 2 minggu.", "-"),
+        ("Rapat Wali Santri", "rapat", (today + timedelta(days=7)).isoformat(), None,
+         "Rapat evaluasi tengah semester bersama wali santri.", "Aula Utama"),
+    ]
+    for judul, kat, mulai, selesai, deskripsi, lokasi in seed_kegiatan:
+        if not await db.kegiatan.find_one({"judul": judul}):
+            await db.kegiatan.insert_one({
+                "id": str(uuid.uuid4()), "judul": judul, "deskripsi": deskripsi,
+                "kategori": kat, "tanggal_mulai": mulai, "tanggal_selesai": selesai or mulai,
+                "lokasi": lokasi, "created_by": os.environ["ADMIN_EMAIL"].lower(),
+                "created_at": now_utc().isoformat(),
             })
 
     logger.info("Seed selesai")

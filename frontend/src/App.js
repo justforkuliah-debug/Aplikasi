@@ -4,6 +4,7 @@ import { Toaster } from "@/components/ui/sonner";
 import Landing from "@/pages/Landing";
 import Berita from "@/pages/Berita";
 import BeritaDetail from "@/pages/BeritaDetail";
+import Kalender from "@/pages/Kalender";
 import Pendaftaran from "@/pages/Pendaftaran";
 import Login from "@/pages/Login";
 import Register from "@/pages/Register";
@@ -24,6 +25,7 @@ function AppRoutes() {
       <Route path="/" element={<Landing />} />
       <Route path="/berita" element={<Berita />} />
       <Route path="/berita/:id" element={<BeritaDetail />} />
+      <Route path="/kalender" element={<Kalender />} />
       <Route path="/pendaftaran" element={<Pendaftaran />} />
       <Route path="/login" element={<Login />} />
       <Route path="/register" element={<Register />} />

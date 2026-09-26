@@ -9,6 +9,8 @@ import { Table, TableHeader, TableBody, TableRow, TableHead, TableCell } from "@
 import { Badge } from "@/components/ui/badge";
 import { toast } from "sonner";
 import { Download, Upload, Users, FileSpreadsheet, Search } from "lucide-react";
+import StatistikNilai from "@/components/StatistikNilai";
+import AbsensiTab from "@/pages/dashboard/AbsensiTab";
 
 export default function LembagaDashboard() {
   const [stats, setStats] = useState({});
@@ -68,8 +70,10 @@ export default function LembagaDashboard() {
       </div>
 
       <Tabs defaultValue="nilai" className="space-y-4">
-        <TabsList className="bg-white border border-slate-200 p-1 rounded-xl">
+        <TabsList className="bg-white border border-slate-200 p-1 rounded-xl flex-wrap h-auto">
           <TabsTrigger value="nilai" data-testid="lembaga-tab-nilai">Input Nilai</TabsTrigger>
+          <TabsTrigger value="absensi" data-testid="lembaga-tab-absensi">Absensi</TabsTrigger>
+          <TabsTrigger value="statistik" data-testid="lembaga-tab-statistik">Statistik</TabsTrigger>
           <TabsTrigger value="santri" data-testid="lembaga-tab-santri">Santri Saya</TabsTrigger>
         </TabsList>
 
@@ -90,6 +94,9 @@ export default function LembagaDashboard() {
             </CardContent>
           </Card>
         </TabsContent>
+
+        <TabsContent value="absensi"><AbsensiTab /></TabsContent>
+        <TabsContent value="statistik"><StatistikNilai title="Rata-rata Nilai per Mata Pelajaran (Lembaga Anda)"/></TabsContent>
 
         <TabsContent value="santri">
           <Card className="rounded-2xl">

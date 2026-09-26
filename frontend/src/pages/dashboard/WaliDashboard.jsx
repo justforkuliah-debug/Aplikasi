@@ -9,21 +9,23 @@ import { Table, TableHeader, TableBody, TableRow, TableHead, TableCell } from "@
 import { Badge } from "@/components/ui/badge";
 import { Tabs, TabsList, TabsTrigger, TabsContent } from "@/components/ui/tabs";
 import { Avatar, AvatarImage, AvatarFallback } from "@/components/ui/avatar";
+import { KegiatanCard } from "@/pages/Kalender";
 import { toast } from "sonner";
-import { Link2, GraduationCap, Sparkles, FileDown, Send } from "lucide-react";
+import { Link2, GraduationCap, Sparkles, FileDown, Send, CalendarDays } from "lucide-react";
 
 export default function WaliDashboard() {
   const { user, refresh } = useAuth();
   const [kode, setKode] = useState("");
   const [loading, setLoading] = useState(false);
+  const [kegiatan, setKegiatan] = useState([]);
   const linked = user.linked_santri || [];
   const [linkedFresh, setLinkedFresh] = useState(linked);
 
   useEffect(() => {
-    // Fetch full santri data to get foto_url that may not be in /me
     if (linked.length > 0) {
       api.get("/santri").then((r) => setLinkedFresh(r.data)).catch(() => setLinkedFresh(linked));
     }
+    api.get("/kegiatan?upcoming_only=true").then((r) => setKegiatan(r.data.slice(0, 3))).catch(() => {});
     // eslint-disable-next-line
   }, [user.id]);
 
@@ -69,6 +71,19 @@ export default function WaliDashboard() {
         </CardContent>
       </Card>
 
+      {/* Kegiatan mendatang */}
+      {kegiatan.length > 0 && (
+        <div data-testid="wali-kegiatan-widget">
+          <div className="flex items-center gap-2 mb-4">
+            <CalendarDays className="w-5 h-5 text-emerald-700"/>
+            <h2 className="font-display text-2xl font-bold text-slate-900">Kegiatan Mendatang</h2>
+          </div>
+          <div className="grid md:grid-cols-3 gap-4">
+            {kegiatan.map((k) => <KegiatanCard key={k.id} k={k}/>)}
+          </div>
+        </div>
+      )}
+
       {/* Daftar anak + nilai */}
       <div>
         <h2 className="font-display text-2xl font-bold text-slate-900 mb-4">Anak Terikat ({linkedFresh.length})</h2>
@@ -96,10 +111,12 @@ export default function WaliDashboard() {
 
 function AnakDetail({ santri }) {
   const [data, setData] = useState(null);
+  const [absensi, setAbsensi] = useState(null);
   const [downloading, setDownloading] = useState(false);
   const [sending, setSending] = useState(false);
   useEffect(() => {
     api.get(`/nilai/santri/${santri.id}`).then((r) => setData(r.data));
+    api.get(`/absensi/santri/${santri.id}`).then((r) => setAbsensi(r.data)).catch(() => setAbsensi({records:[], summary:{}}));
   }, [santri.id]);
 
   const downloadRapor = async () => {
@@ -154,6 +171,31 @@ function AnakDetail({ santri }) {
               </Button>
             </div>
           </div>
+        </CardContent>
+      </Card>
+
+      <Card className="rounded-2xl">
+        <CardContent className="p-6">
+          <h4 className="font-display text-lg font-semibold text-slate-900 mb-4">Rekap Kehadiran</h4>
+          {!absensi ? <div className="text-slate-500 py-4 text-center">Memuat...</div> :
+           Object.keys(absensi.summary || {}).length === 0 ? (
+            <div className="text-slate-500 py-4 text-center">Belum ada catatan absensi.</div>
+          ) : (
+            <div className="grid sm:grid-cols-2 gap-3">
+              {Object.entries(absensi.summary).map(([sem, s]) => (
+                <div key={sem} className="rounded-xl border border-slate-200 p-4" data-testid={`wali-absensi-summary-${sem.replace(/\s+/g,'-')}`}>
+                  <div className="text-xs uppercase tracking-wider text-emerald-700 font-semibold mb-2">{sem}</div>
+                  <div className="grid grid-cols-4 gap-2 text-center">
+                    <div><div className="text-lg font-bold text-emerald-800">{s.hadir}</div><div className="text-[10px] text-slate-500 uppercase">Hadir</div></div>
+                    <div><div className="text-lg font-bold text-blue-700">{s.izin}</div><div className="text-[10px] text-slate-500 uppercase">Izin</div></div>
+                    <div><div className="text-lg font-bold text-amber-700">{s.sakit}</div><div className="text-[10px] text-slate-500 uppercase">Sakit</div></div>
+                    <div><div className="text-lg font-bold text-red-700">{s.alpa}</div><div className="text-[10px] text-slate-500 uppercase">Alpa</div></div>
+                  </div>
+                  <div className="mt-2 text-xs text-slate-500 text-center">Total: {s.total} hari</div>
+                </div>
+              ))}
+            </div>
+          )}
         </CardContent>
       </Card>
 

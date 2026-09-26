@@ -1,7 +1,7 @@
 import { Link, useLocation } from "react-router-dom";
 import { useAuth } from "@/context/AuthContext";
 import { Button } from "@/components/ui/button";
-import { Moon, BookOpen, Newspaper, ScrollText, LogIn } from "lucide-react";
+import { Moon, BookOpen, Newspaper, ScrollText, LogIn, Calendar } from "lucide-react";
 
 export default function PublicLayout({ children }) {
   const { user } = useAuth();
@@ -34,6 +34,7 @@ export default function PublicLayout({ children }) {
           <nav className="hidden md:flex items-center gap-1">
             {navItem("/", "Beranda", BookOpen)}
             {navItem("/berita", "Berita", Newspaper)}
+            {navItem("/kalender", "Kalender", Calendar)}
             {navItem("/pendaftaran", "Pendaftaran", ScrollText)}
           </nav>
           <div className="flex items-center gap-2">
