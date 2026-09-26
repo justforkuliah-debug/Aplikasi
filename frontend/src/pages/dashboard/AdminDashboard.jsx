@@ -1,0 +1,258 @@
+import { useEffect, useState, useRef } from "react";
+import { api, API_BASE, formatErr } from "@/lib/api";
+import { Card, CardContent } from "@/components/ui/card";
+import { Tabs, TabsList, TabsTrigger, TabsContent } from "@/components/ui/tabs";
+import { Button } from "@/components/ui/button";
+import { Input } from "@/components/ui/input";
+import { Label } from "@/components/ui/label";
+import { Textarea } from "@/components/ui/textarea";
+import { Table, TableHeader, TableBody, TableRow, TableHead, TableCell } from "@/components/ui/table";
+import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogTrigger } from "@/components/ui/dialog";
+import { Badge } from "@/components/ui/badge";
+import { toast } from "sonner";
+import { Download, Upload, Plus, Users, Building2, FileText, Newspaper } from "lucide-react";
+
+export default function AdminDashboard() {
+  const [stats, setStats] = useState({});
+  useEffect(() => { api.get("/stats").then((r) => setStats(r.data)); }, []);
+
+  return (
+    <div className="space-y-8">
+      <div>
+        <div className="label-eyebrow mb-2">Panel Admin</div>
+        <h1 className="font-display text-3xl md:text-4xl font-bold text-slate-900">Dashboard Pusat</h1>
+        <p className="text-slate-600 mt-2">Kelola seluruh sistem, lembaga, santri, dan berita pesantren.</p>
+      </div>
+
+      <div className="grid grid-cols-2 lg:grid-cols-5 gap-4">
+        <StatCard label="Total Santri" value={stats.total_santri ?? "-"} icon={Users} />
+        <StatCard label="Lembaga" value={stats.total_lembaga ?? "-"} icon={Building2} />
+        <StatCard label="Wali Santri" value={stats.total_wali ?? "-"} icon={Users} />
+        <StatCard label="Berita" value={stats.total_berita ?? "-"} icon={Newspaper} />
+        <StatCard label="Pendaftaran" value={stats.total_pendaftaran ?? "-"} icon={FileText} />
+      </div>
+
+      <Tabs defaultValue="santri" className="space-y-4">
+        <TabsList className="bg-white border border-slate-200 p-1 rounded-xl">
+          <TabsTrigger value="santri" data-testid="admin-tab-santri">Data Santri</TabsTrigger>
+          <TabsTrigger value="lembaga" data-testid="admin-tab-lembaga">Lembaga</TabsTrigger>
+          <TabsTrigger value="berita" data-testid="admin-tab-berita">Berita</TabsTrigger>
+          <TabsTrigger value="pendaftaran" data-testid="admin-tab-pendaftaran">Pendaftaran</TabsTrigger>
+        </TabsList>
+        <TabsContent value="santri"><SantriTab /></TabsContent>
+        <TabsContent value="lembaga"><LembagaTab /></TabsContent>
+        <TabsContent value="berita"><BeritaTab /></TabsContent>
+        <TabsContent value="pendaftaran"><PendaftaranTab /></TabsContent>
+      </Tabs>
+    </div>
+  );
+}
+
+function StatCard({ label, value, icon: Icon }) {
+  return (
+    <Card className="rounded-2xl border-slate-200">
+      <CardContent className="p-5 flex items-center gap-3">
+        <div className="w-11 h-11 rounded-xl bg-emerald-50 text-emerald-700 grid place-items-center"><Icon className="w-5 h-5"/></div>
+        <div>
+          <div className="text-xs text-slate-500">{label}</div>
+          <div className="font-display text-2xl font-bold text-slate-900">{value}</div>
+        </div>
+      </CardContent>
+    </Card>
+  );
+}
+
+function SantriTab() {
+  const [items, setItems] = useState([]);
+  const fileRef = useRef();
+
+  const load = () => api.get("/santri").then((r) => setItems(r.data));
+  useEffect(() => { load(); }, []);
+
+  const downloadTemplate = () => {
+    const token = localStorage.getItem("token");
+    fetch(`${API_BASE}/santri/template`, { headers: { Authorization: `Bearer ${token}` } })
+      .then((r) => r.blob()).then((b) => {
+        const url = URL.createObjectURL(b);
+        const a = document.createElement("a"); a.href = url; a.download = "template_santri.xlsx"; a.click();
+      });
+  };
+
+  const upload = async (e) => {
+    const f = e.target.files[0]; if (!f) return;
+    const fd = new FormData(); fd.append("file", f);
+    try {
+      const { data } = await api.post("/santri/upload", fd);
+      toast.success(`Berhasil: ${data.inserted} baru, ${data.updated} diperbarui`);
+      if (data.errors?.length) toast.warning(`Catatan: ${data.errors.length} baris bermasalah`);
+      load();
+    } catch (err) { toast.error(formatErr(err)); }
+    e.target.value = "";
+  };
+
+  return (
+    <Card className="rounded-2xl">
+      <CardContent className="p-6">
+        <div className="flex items-center justify-between mb-5 flex-wrap gap-2">
+          <div>
+            <h3 className="font-display text-xl font-semibold text-slate-900">Data Induk Santri</h3>
+            <p className="text-sm text-slate-500">Upsert berbasis NIS – aman untuk pembaruan tanpa memutus akun Wali.</p>
+          </div>
+          <div className="flex gap-2">
+            <Button data-testid="admin-template-santri" variant="outline" onClick={downloadTemplate}><Download className="w-4 h-4 mr-2"/> Template</Button>
+            <Button data-testid="admin-upload-santri" onClick={() => fileRef.current.click()} className="bg-emerald-700 hover:bg-emerald-800"><Upload className="w-4 h-4 mr-2"/> Unggah Excel</Button>
+            <input ref={fileRef} type="file" accept=".xlsx,.xls" hidden onChange={upload} />
+          </div>
+        </div>
+        <Table>
+          <TableHeader><TableRow>
+            <TableHead>NIS</TableHead><TableHead>Nama</TableHead><TableHead>Kode Unik</TableHead>
+            <TableHead>Lembaga</TableHead><TableHead>Kelas</TableHead>
+          </TableRow></TableHeader>
+          <TableBody>
+            {items.map((s) => (
+              <TableRow key={s.id} data-testid={`santri-row-${s.nis}`}>
+                <TableCell className="font-mono text-sm">{s.nis}</TableCell>
+                <TableCell className="font-medium">{s.nama}</TableCell>
+                <TableCell><Badge variant="outline" className="font-mono text-emerald-700 border-emerald-200 bg-emerald-50">{s.kode_unik}</Badge></TableCell>
+                <TableCell>{s.lembaga_nama}</TableCell>
+                <TableCell>{s.kelas}</TableCell>
+              </TableRow>
+            ))}
+            {items.length === 0 && <TableRow><TableCell colSpan={5} className="text-center text-slate-500 py-8">Belum ada data santri</TableCell></TableRow>}
+          </TableBody>
+        </Table>
+      </CardContent>
+    </Card>
+  );
+}
+
+function LembagaTab() {
+  const [items, setItems] = useState([]);
+  const [open, setOpen] = useState(false);
+  const [f, setF] = useState({ nama: "", kode: "", email: "", password: "", deskripsi: "" });
+  const load = () => api.get("/lembaga").then((r) => setItems(r.data));
+  useEffect(() => { load(); }, []);
+  const submit = async (e) => {
+    e.preventDefault();
+    try { await api.post("/lembaga", f); toast.success("Lembaga dibuat"); setOpen(false); setF({ nama:"", kode:"", email:"", password:"", deskripsi:"" }); load(); }
+    catch (err) { toast.error(formatErr(err)); }
+  };
+
+  return (
+    <Card className="rounded-2xl">
+      <CardContent className="p-6">
+        <div className="flex items-center justify-between mb-5">
+          <h3 className="font-display text-xl font-semibold text-slate-900">Daftar Lembaga</h3>
+          <Dialog open={open} onOpenChange={setOpen}>
+            <DialogTrigger asChild><Button data-testid="admin-add-lembaga" className="bg-emerald-700 hover:bg-emerald-800"><Plus className="w-4 h-4 mr-2"/> Tambah Lembaga</Button></DialogTrigger>
+            <DialogContent>
+              <DialogHeader><DialogTitle>Tambah Lembaga Baru</DialogTitle></DialogHeader>
+              <form onSubmit={submit} className="space-y-3">
+                <div className="space-y-1"><Label>Nama Lembaga</Label><Input data-testid="lembaga-nama" required value={f.nama} onChange={(e)=>setF({...f, nama:e.target.value})}/></div>
+                <div className="space-y-1"><Label>Kode (mis: ALH-SMA)</Label><Input data-testid="lembaga-kode" required value={f.kode} onChange={(e)=>setF({...f, kode:e.target.value})}/></div>
+                <div className="space-y-1"><Label>Email Operator</Label><Input data-testid="lembaga-email" type="email" required value={f.email} onChange={(e)=>setF({...f, email:e.target.value})}/></div>
+                <div className="space-y-1"><Label>Kata Sandi</Label><Input data-testid="lembaga-password" type="password" required minLength={6} value={f.password} onChange={(e)=>setF({...f, password:e.target.value})}/></div>
+                <div className="space-y-1"><Label>Deskripsi</Label><Textarea value={f.deskripsi} onChange={(e)=>setF({...f, deskripsi:e.target.value})}/></div>
+                <Button data-testid="lembaga-submit" type="submit" className="w-full bg-emerald-700 hover:bg-emerald-800">Simpan</Button>
+              </form>
+            </DialogContent>
+          </Dialog>
+        </div>
+        <Table>
+          <TableHeader><TableRow><TableHead>Kode</TableHead><TableHead>Nama</TableHead><TableHead>Deskripsi</TableHead></TableRow></TableHeader>
+          <TableBody>
+            {items.map((l) => (
+              <TableRow key={l.id}>
+                <TableCell><Badge variant="outline">{l.kode}</Badge></TableCell>
+                <TableCell className="font-medium">{l.nama}</TableCell>
+                <TableCell className="text-slate-600">{l.deskripsi}</TableCell>
+              </TableRow>
+            ))}
+          </TableBody>
+        </Table>
+      </CardContent>
+    </Card>
+  );
+}
+
+function BeritaTab() {
+  const [items, setItems] = useState([]);
+  const [open, setOpen] = useState(false);
+  const [f, setF] = useState({ judul:"", ringkasan:"", konten:"", gambar_url:"" });
+  const load = () => api.get("/berita").then((r) => setItems(r.data));
+  useEffect(() => { load(); }, []);
+  const submit = async (e) => {
+    e.preventDefault();
+    try { await api.post("/berita", f); toast.success("Berita dipublikasikan"); setOpen(false); setF({judul:"", ringkasan:"", konten:"", gambar_url:""}); load(); }
+    catch (err) { toast.error(formatErr(err)); }
+  };
+  const del = async (id) => { await api.delete(`/berita/${id}`); toast.success("Berita dihapus"); load(); };
+
+  return (
+    <Card className="rounded-2xl">
+      <CardContent className="p-6">
+        <div className="flex items-center justify-between mb-5">
+          <h3 className="font-display text-xl font-semibold text-slate-900">Kelola Berita</h3>
+          <Dialog open={open} onOpenChange={setOpen}>
+            <DialogTrigger asChild><Button data-testid="admin-add-berita" className="bg-emerald-700 hover:bg-emerald-800"><Plus className="w-4 h-4 mr-2"/> Berita Baru</Button></DialogTrigger>
+            <DialogContent className="max-w-2xl">
+              <DialogHeader><DialogTitle>Posting Berita Baru</DialogTitle></DialogHeader>
+              <form onSubmit={submit} className="space-y-3">
+                <div className="space-y-1"><Label>Judul</Label><Input data-testid="berita-judul" required value={f.judul} onChange={(e)=>setF({...f, judul:e.target.value})}/></div>
+                <div className="space-y-1"><Label>Ringkasan</Label><Textarea required value={f.ringkasan} onChange={(e)=>setF({...f, ringkasan:e.target.value})}/></div>
+                <div className="space-y-1"><Label>Konten</Label><Textarea required rows={6} value={f.konten} onChange={(e)=>setF({...f, konten:e.target.value})}/></div>
+                <div className="space-y-1"><Label>URL Gambar (opsional)</Label><Input value={f.gambar_url} onChange={(e)=>setF({...f, gambar_url:e.target.value})}/></div>
+                <Button data-testid="berita-submit" type="submit" className="w-full bg-emerald-700 hover:bg-emerald-800">Publikasikan</Button>
+              </form>
+            </DialogContent>
+          </Dialog>
+        </div>
+        <div className="space-y-3">
+          {items.map((b) => (
+            <div key={b.id} className="flex items-center gap-4 p-3 rounded-xl border border-slate-200">
+              <div className="w-16 h-16 rounded-lg bg-slate-100 overflow-hidden flex-shrink-0">
+                {b.gambar_url && <img src={b.gambar_url} alt="" className="w-full h-full object-cover"/>}
+              </div>
+              <div className="flex-1">
+                <div className="font-medium text-slate-900">{b.judul}</div>
+                <div className="text-xs text-slate-500">{new Date(b.created_at).toLocaleDateString("id-ID", { day:"numeric", month:"long", year:"numeric" })}</div>
+              </div>
+              <Button variant="outline" size="sm" onClick={() => del(b.id)}>Hapus</Button>
+            </div>
+          ))}
+        </div>
+      </CardContent>
+    </Card>
+  );
+}
+
+function PendaftaranTab() {
+  const [items, setItems] = useState([]);
+  useEffect(() => { api.get("/pendaftaran").then((r) => setItems(r.data)); }, []);
+  return (
+    <Card className="rounded-2xl">
+      <CardContent className="p-6">
+        <h3 className="font-display text-xl font-semibold text-slate-900 mb-5">Pendaftaran Online Masuk</h3>
+        <Table>
+          <TableHeader><TableRow>
+            <TableHead>Tanggal</TableHead><TableHead>Nama Calon</TableHead><TableHead>Wali / HP</TableHead>
+            <TableHead>Jenjang</TableHead><TableHead>Status</TableHead>
+          </TableRow></TableHeader>
+          <TableBody>
+            {items.map((p) => (
+              <TableRow key={p.id}>
+                <TableCell className="text-sm text-slate-600">{new Date(p.created_at).toLocaleDateString("id-ID")}</TableCell>
+                <TableCell className="font-medium">{p.nama_lengkap}</TableCell>
+                <TableCell><div>{p.nama_wali}</div><div className="text-xs text-slate-500">{p.no_hp_wali}</div></TableCell>
+                <TableCell><Badge>{p.jenjang}</Badge></TableCell>
+                <TableCell><Badge variant="outline" className="text-emerald-700 border-emerald-200 bg-emerald-50">{p.status}</Badge></TableCell>
+              </TableRow>
+            ))}
+            {items.length === 0 && <TableRow><TableCell colSpan={5} className="text-center text-slate-500 py-8">Belum ada pendaftaran masuk</TableCell></TableRow>}
+          </TableBody>
+        </Table>
+      </CardContent>
+    </Card>
+  );
+}

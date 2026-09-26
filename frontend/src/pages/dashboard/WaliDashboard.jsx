@@ -1,0 +1,144 @@
+import { useEffect, useState } from "react";
+import { api, formatErr } from "@/lib/api";
+import { useAuth } from "@/context/AuthContext";
+import { Card, CardContent } from "@/components/ui/card";
+import { Input } from "@/components/ui/input";
+import { Label } from "@/components/ui/label";
+import { Button } from "@/components/ui/button";
+import { Table, TableHeader, TableBody, TableRow, TableHead, TableCell } from "@/components/ui/table";
+import { Badge } from "@/components/ui/badge";
+import { Tabs, TabsList, TabsTrigger, TabsContent } from "@/components/ui/tabs";
+import { toast } from "sonner";
+import { Link2, GraduationCap, Sparkles } from "lucide-react";
+
+export default function WaliDashboard() {
+  const { user, refresh } = useAuth();
+  const [kode, setKode] = useState("");
+  const [loading, setLoading] = useState(false);
+  const linked = user.linked_santri || [];
+
+  const link = async (e) => {
+    e.preventDefault();
+    setLoading(true);
+    try {
+      const { data } = await api.post("/wali/link-santri", { kode_unik: kode });
+      toast.success(data.message);
+      setKode("");
+      await refresh();
+    } catch (err) { toast.error(formatErr(err)); }
+    finally { setLoading(false); }
+  };
+
+  return (
+    <div className="space-y-8">
+      <div>
+        <div className="label-eyebrow mb-2">Panel Wali Santri</div>
+        <h1 className="font-display text-3xl md:text-4xl font-bold text-slate-900">Assalamu'alaikum, {user.nama}</h1>
+        <p className="text-slate-600 mt-2">Pantau perkembangan dan nilai anak Anda di Pondok Pesantren Al-Hikmah.</p>
+      </div>
+
+      {/* Link santri */}
+      <Card className="rounded-2xl border-emerald-100 bg-gradient-to-br from-white to-emerald-50/50">
+        <CardContent className="p-6">
+          <div className="flex items-start gap-4 flex-wrap">
+            <div className="w-12 h-12 rounded-xl bg-emerald-700 text-white grid place-items-center flex-shrink-0"><Link2 className="w-5 h-5"/></div>
+            <div className="flex-1 min-w-[200px]">
+              <h3 className="font-display text-lg font-semibold text-slate-900">Tautkan Anak Anda</h3>
+              <p className="text-sm text-slate-600 mt-1">Masukkan Kode Unik Santri yang diberikan pihak pesantren (contoh demo: <code className="bg-white px-1.5 py-0.5 rounded text-emerald-700 font-mono text-xs">SANTRI001</code> / <code className="bg-white px-1.5 py-0.5 rounded text-emerald-700 font-mono text-xs">SANTRI002</code>)</p>
+            </div>
+          </div>
+          <form onSubmit={link} className="mt-5 flex gap-3 flex-wrap">
+            <div className="flex-1 min-w-[200px] space-y-1.5">
+              <Label className="text-xs text-slate-600">Kode Unik Santri</Label>
+              <Input data-testid="wali-kode-input" placeholder="Mis: SANTRI001" value={kode} onChange={(e) => setKode(e.target.value)} className="font-mono uppercase"/>
+            </div>
+            <Button data-testid="wali-link-submit" type="submit" disabled={loading || !kode} className="bg-emerald-700 hover:bg-emerald-800 self-end h-10 rounded-full px-6">
+              {loading ? "Memproses..." : "Tautkan"}
+            </Button>
+          </form>
+        </CardContent>
+      </Card>
+
+      {/* Daftar anak + nilai */}
+      <div>
+        <h2 className="font-display text-2xl font-bold text-slate-900 mb-4">Anak Terikat ({linked.length})</h2>
+        {linked.length === 0 ? (
+          <Card className="rounded-2xl">
+            <CardContent className="p-10 text-center text-slate-500">
+              <Sparkles className="w-8 h-8 mx-auto text-slate-400" />
+              <p className="mt-3">Belum ada anak yang ditautkan. Gunakan formulir di atas untuk menambah.</p>
+            </CardContent>
+          </Card>
+        ) : (
+          <Tabs defaultValue={linked[0].id} className="space-y-4">
+            <TabsList className="bg-white border border-slate-200 p-1 rounded-xl flex-wrap h-auto">
+              {linked.map((s) => (
+                <TabsTrigger key={s.id} value={s.id} data-testid={`wali-tab-anak-${s.nis}`}>{s.nama}</TabsTrigger>
+              ))}
+            </TabsList>
+            {linked.map((s) => <TabsContent key={s.id} value={s.id}><AnakDetail santri={s}/></TabsContent>)}
+          </Tabs>
+        )}
+      </div>
+    </div>
+  );
+}
+
+function AnakDetail({ santri }) {
+  const [data, setData] = useState(null);
+  useEffect(() => {
+    api.get(`/nilai/santri/${santri.id}`).then((r) => setData(r.data));
+  }, [santri.id]);
+
+  return (
+    <div className="space-y-4">
+      <Card className="rounded-2xl">
+        <CardContent className="p-6">
+          <div className="flex items-start gap-4 flex-wrap">
+            <div className="w-14 h-14 rounded-2xl bg-emerald-700 text-white grid place-items-center"><GraduationCap className="w-6 h-6"/></div>
+            <div className="flex-1">
+              <h3 className="font-display text-2xl font-bold text-slate-900">{santri.nama}</h3>
+              <div className="mt-2 flex flex-wrap gap-2">
+                <Badge variant="outline">NIS {santri.nis}</Badge>
+                <Badge variant="outline" className="text-emerald-700 border-emerald-200 bg-emerald-50">{santri.kode_unik}</Badge>
+                <Badge>{santri.jenjang} · {santri.kelas}</Badge>
+                <Badge variant="outline">{santri.lembaga_nama}</Badge>
+              </div>
+            </div>
+          </div>
+        </CardContent>
+      </Card>
+
+      <Card className="rounded-2xl">
+        <CardContent className="p-6">
+          <h4 className="font-display text-lg font-semibold text-slate-900 mb-4">Nilai Akademik</h4>
+          {!data ? <div className="text-slate-500 py-6 text-center">Memuat...</div> : data.nilai.length === 0 ? (
+            <div className="text-slate-500 py-6 text-center">Belum ada nilai dirilis untuk santri ini.</div>
+          ) : (
+            <Table>
+              <TableHeader><TableRow>
+                <TableHead>Semester</TableHead><TableHead>Mata Pelajaran</TableHead>
+                <TableHead className="text-right">Tugas</TableHead>
+                <TableHead className="text-right">UTS</TableHead>
+                <TableHead className="text-right">UAS</TableHead>
+                <TableHead className="text-right">Akhir</TableHead>
+              </TableRow></TableHeader>
+              <TableBody>
+                {data.nilai.map((n) => (
+                  <TableRow key={n.id} data-testid={`nilai-row-${n.mata_pelajaran}`}>
+                    <TableCell className="text-sm text-slate-600">{n.semester}</TableCell>
+                    <TableCell className="font-medium">{n.mata_pelajaran}</TableCell>
+                    <TableCell className="text-right">{n.nilai_tugas}</TableCell>
+                    <TableCell className="text-right">{n.nilai_uts}</TableCell>
+                    <TableCell className="text-right">{n.nilai_uas}</TableCell>
+                    <TableCell className="text-right"><Badge className="bg-emerald-700">{n.nilai_akhir}</Badge></TableCell>
+                  </TableRow>
+                ))}
+              </TableBody>
+            </Table>
+          )}
+        </CardContent>
+      </Card>
+    </div>
+  );
+}
