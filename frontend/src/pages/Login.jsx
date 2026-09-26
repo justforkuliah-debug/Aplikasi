@@ -56,6 +56,7 @@ export default function Login() {
               <Button data-testid="login-submit" disabled={loading} type="submit" className="w-full bg-emerald-700 hover:bg-emerald-800 rounded-full h-11">
                 {loading ? "Memproses..." : "Masuk"}
               </Button>
+              <Link to="/reset-password" data-testid="login-forgot" className="block text-center text-sm text-emerald-700 font-medium hover:underline">Lupa kata sandi?</Link>
             </form>
             <p className="text-sm text-slate-500 text-center mt-5">
               Belum punya akun wali?{" "}

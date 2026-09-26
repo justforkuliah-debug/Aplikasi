@@ -8,14 +8,24 @@ import { Button } from "@/components/ui/button";
 import { Table, TableHeader, TableBody, TableRow, TableHead, TableCell } from "@/components/ui/table";
 import { Badge } from "@/components/ui/badge";
 import { Tabs, TabsList, TabsTrigger, TabsContent } from "@/components/ui/tabs";
+import { Avatar, AvatarImage, AvatarFallback } from "@/components/ui/avatar";
 import { toast } from "sonner";
-import { Link2, GraduationCap, Sparkles, FileDown } from "lucide-react";
+import { Link2, GraduationCap, Sparkles, FileDown, Send } from "lucide-react";
 
 export default function WaliDashboard() {
   const { user, refresh } = useAuth();
   const [kode, setKode] = useState("");
   const [loading, setLoading] = useState(false);
   const linked = user.linked_santri || [];
+  const [linkedFresh, setLinkedFresh] = useState(linked);
+
+  useEffect(() => {
+    // Fetch full santri data to get foto_url that may not be in /me
+    if (linked.length > 0) {
+      api.get("/santri").then((r) => setLinkedFresh(r.data)).catch(() => setLinkedFresh(linked));
+    }
+    // eslint-disable-next-line
+  }, [user.id]);
 
   const link = async (e) => {
     e.preventDefault();
@@ -61,8 +71,8 @@ export default function WaliDashboard() {
 
       {/* Daftar anak + nilai */}
       <div>
-        <h2 className="font-display text-2xl font-bold text-slate-900 mb-4">Anak Terikat ({linked.length})</h2>
-        {linked.length === 0 ? (
+        <h2 className="font-display text-2xl font-bold text-slate-900 mb-4">Anak Terikat ({linkedFresh.length})</h2>
+        {linkedFresh.length === 0 ? (
           <Card className="rounded-2xl">
             <CardContent className="p-10 text-center text-slate-500">
               <Sparkles className="w-8 h-8 mx-auto text-slate-400" />
@@ -70,13 +80,13 @@ export default function WaliDashboard() {
             </CardContent>
           </Card>
         ) : (
-          <Tabs defaultValue={linked[0].id} className="space-y-4">
+          <Tabs defaultValue={linkedFresh[0].id} className="space-y-4">
             <TabsList className="bg-white border border-slate-200 p-1 rounded-xl flex-wrap h-auto">
-              {linked.map((s) => (
+              {linkedFresh.map((s) => (
                 <TabsTrigger key={s.id} value={s.id} data-testid={`wali-tab-anak-${s.nis}`}>{s.nama}</TabsTrigger>
               ))}
             </TabsList>
-            {linked.map((s) => <TabsContent key={s.id} value={s.id}><AnakDetail santri={s}/></TabsContent>)}
+            {linkedFresh.map((s) => <TabsContent key={s.id} value={s.id}><AnakDetail santri={s}/></TabsContent>)}
           </Tabs>
         )}
       </div>
@@ -87,6 +97,7 @@ export default function WaliDashboard() {
 function AnakDetail({ santri }) {
   const [data, setData] = useState(null);
   const [downloading, setDownloading] = useState(false);
+  const [sending, setSending] = useState(false);
   useEffect(() => {
     api.get(`/nilai/santri/${santri.id}`).then((r) => setData(r.data));
   }, [santri.id]);
@@ -106,13 +117,26 @@ function AnakDetail({ santri }) {
     finally { setDownloading(false); }
   };
 
+  const kirimWa = async () => {
+    setSending(true);
+    try {
+      const { data } = await api.post(`/rapor/${santri.id}/kirim-wa`);
+      if (data.wa_terkirim) toast.success("Rapor terkirim ke WhatsApp Anda");
+      else toast.info("Twilio belum aktif. Rapor tersimpan di cloud — silakan unduh manual.");
+    } catch (err) { toast.error(formatErr(err)); }
+    finally { setSending(false); }
+  };
+
   return (
     <div className="space-y-4">
       <Card className="rounded-2xl">
         <CardContent className="p-6">
           <div className="flex items-start gap-4 flex-wrap">
-            <div className="w-14 h-14 rounded-2xl bg-emerald-700 text-white grid place-items-center"><GraduationCap className="w-6 h-6"/></div>
-            <div className="flex-1">
+            <Avatar className="w-16 h-16 rounded-2xl">
+              <AvatarImage src={santri.foto_url || undefined} alt={santri.nama} className="object-cover"/>
+              <AvatarFallback className="rounded-2xl bg-emerald-700 text-white"><GraduationCap className="w-6 h-6"/></AvatarFallback>
+            </Avatar>
+            <div className="flex-1 min-w-[200px]">
               <h3 className="font-display text-2xl font-bold text-slate-900">{santri.nama}</h3>
               <div className="mt-2 flex flex-wrap gap-2">
                 <Badge variant="outline">NIS {santri.nis}</Badge>
@@ -121,9 +145,14 @@ function AnakDetail({ santri }) {
                 <Badge variant="outline">{santri.lembaga_nama}</Badge>
               </div>
             </div>
-            <Button data-testid={`wali-rapor-${santri.nis}`} onClick={downloadRapor} disabled={downloading} className="bg-emerald-700 hover:bg-emerald-800 rounded-full">
-              <FileDown className="w-4 h-4 mr-2"/> {downloading ? "Menyiapkan..." : "Unduh Rapor PDF"}
-            </Button>
+            <div className="flex gap-2 flex-wrap">
+              <Button data-testid={`wali-rapor-${santri.nis}`} onClick={downloadRapor} disabled={downloading} variant="outline" className="rounded-full border-emerald-200 text-emerald-800 hover:bg-emerald-50">
+                <FileDown className="w-4 h-4 mr-2"/> {downloading ? "Menyiapkan..." : "Unduh PDF"}
+              </Button>
+              <Button data-testid={`wali-rapor-wa-${santri.nis}`} onClick={kirimWa} disabled={sending} className="bg-emerald-700 hover:bg-emerald-800 rounded-full">
+                <Send className="w-4 h-4 mr-2"/> {sending ? "Mengirim..." : "Kirim ke WhatsApp"}
+              </Button>
+            </div>
           </div>
         </CardContent>
       </Card>

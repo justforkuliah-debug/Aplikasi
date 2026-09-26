@@ -13,23 +13,95 @@ from typing import List, Optional, Literal
 
 import jwt
 import bcrypt
+import secrets
+import requests
 import pandas as pd
-from fastapi import FastAPI, APIRouter, HTTPException, Depends, Request, UploadFile, File, Form
+from fastapi import FastAPI, APIRouter, HTTPException, Depends, Request, UploadFile, File, Form, Response
 from fastapi.responses import StreamingResponse
 from starlette.middleware.cors import CORSMiddleware
 from motor.motor_asyncio import AsyncIOMotorClient
 from pydantic import BaseModel, Field, EmailStr, ConfigDict
 
-# Twilio + PDF (optional / graceful)
-try:
-    from twilio.rest import Client as TwilioClient
-except Exception:
-    TwilioClient = None
+# reportlab imports
 from reportlab.lib import colors
 from reportlab.lib.pagesizes import A4
 from reportlab.lib.styles import getSampleStyleSheet, ParagraphStyle
 from reportlab.lib.units import cm
-from reportlab.platypus import SimpleDocTemplate, Paragraph, Spacer, Table, TableStyle
+from reportlab.platypus import SimpleDocTemplate, Paragraph, Spacer, Table, TableStyle, Image as RLImage
+
+# Twilio client (graceful import)
+try:
+    from twilio.rest import Client as TwilioClient
+except Exception:
+    TwilioClient = None
+
+# ---------- Emergent Object Storage ----------
+STORAGE_BASE = (os.environ.get("INTEGRATION_PROXY_URL") or "").strip() or "https://integrations.emergentagent.com"
+STORAGE_URL = STORAGE_BASE.rstrip("/") + "/objstore/api/v1/storage"
+EMERGENT_KEY = os.environ.get("EMERGENT_LLM_KEY", "").strip()
+APP_PREFIX = "pesantren-alhikmah"
+_storage_key: Optional[str] = None
+PUBLIC_BASE_URL = os.environ.get("PUBLIC_BASE_URL", "").rstrip("/")
+
+def init_storage(force: bool = False):
+    global _storage_key
+    if _storage_key and not force:
+        return _storage_key
+    if not EMERGENT_KEY:
+        return None
+    try:
+        r = requests.post(f"{STORAGE_URL}/init", json={"emergent_key": EMERGENT_KEY}, timeout=30)
+        r.raise_for_status()
+        _storage_key = r.json()["storage_key"]
+        return _storage_key
+    except Exception as e:
+        logger.warning(f"Storage init gagal: {e}")
+        return None
+
+def put_object(path: str, data: bytes, content_type: str) -> dict:
+    key = init_storage()
+    if not key:
+        raise HTTPException(500, "Storage tidak tersedia")
+    r = requests.put(
+        f"{STORAGE_URL}/objects/{path}",
+        headers={"X-Storage-Key": key, "Content-Type": content_type},
+        data=data, timeout=120,
+    )
+    if r.status_code in (401, 403, 404):
+        # try refreshing key once
+        key = init_storage(force=True)
+        r = requests.put(
+            f"{STORAGE_URL}/objects/{path}",
+            headers={"X-Storage-Key": key, "Content-Type": content_type},
+            data=data, timeout=120,
+        )
+    r.raise_for_status()
+    return r.json()
+
+def get_object(path: str) -> tuple:
+    key = init_storage()
+    if not key:
+        raise HTTPException(500, "Storage tidak tersedia")
+    r = requests.get(f"{STORAGE_URL}/objects/{path}", headers={"X-Storage-Key": key}, timeout=60)
+    if r.status_code in (401, 403, 404):
+        key = init_storage(force=True)
+        r = requests.get(f"{STORAGE_URL}/objects/{path}", headers={"X-Storage-Key": key}, timeout=60)
+    r.raise_for_status()
+    return r.content, r.headers.get("Content-Type", "application/octet-stream")
+
+async def create_media_token(storage_path: str, content_type: str, ttl_seconds: int = 60*60*24*30) -> str:
+    """Register a media token so the file can be served publicly via /api/media/{token}."""
+    token = secrets.token_urlsafe(24)
+    await db.media_tokens.insert_one({
+        "token": token, "storage_path": storage_path, "content_type": content_type,
+        "created_at": now_utc().isoformat(),
+        "expires_at": (now_utc() + timedelta(seconds=ttl_seconds)).isoformat(),
+    })
+    return token
+
+def public_media_url(token: str) -> str:
+    base = PUBLIC_BASE_URL or ""
+    return f"{base}/api/media/{token}"
 
 # ---------- DB ----------
 mongo_url = os.environ['MONGO_URL']
@@ -69,17 +141,20 @@ def _normalize_id_number(no_hp: str) -> str:
         return "+" + n
     return "+" + n
 
-def send_whatsapp(to_number: str, body: str) -> dict:
-    """Send WA via Twilio. Returns dict with `sent` bool and message/error info."""
+def send_whatsapp(to_number: str, body: str, media_url: Optional[str] = None) -> dict:
+    """Send WA via Twilio. Optional media_url attaches image/PDF. Returns dict with `sent` bool."""
     to = _normalize_id_number(to_number)
     if not TWILIO_ENABLED or not to:
         return {"sent": False, "reason": "twilio_not_configured", "to": to}
     try:
-        msg = _tw_client.messages.create(
-            from_=f"whatsapp:{TWILIO_WA_FROM}",
-            to=f"whatsapp:{to}",
-            body=body,
-        )
+        kwargs = {
+            "from_": f"whatsapp:{TWILIO_WA_FROM}",
+            "to": f"whatsapp:{to}",
+            "body": body,
+        }
+        if media_url:
+            kwargs["media_url"] = [media_url]
+        msg = _tw_client.messages.create(**kwargs)
         return {"sent": True, "sid": msg.sid, "to": to}
     except Exception as e:
         logger.warning(f"Twilio WA gagal: {e}")
@@ -165,6 +240,15 @@ class BeritaIn(BaseModel):
     ringkasan: str
     konten: str
     gambar_url: Optional[str] = ""
+    broadcast_wa: Optional[bool] = False
+
+class ForgotPasswordIn(BaseModel):
+    email: EmailStr
+
+class ResetPasswordIn(BaseModel):
+    email: EmailStr
+    otp: str
+    password_baru: str
 
 class PendaftaranIn(BaseModel):
     nama_lengkap: str
@@ -475,18 +559,10 @@ async def get_nilai_santri(santri_id: str, user: dict = Depends(get_current_user
     santri = await db.santri.find_one({"id": santri_id}, {"_id": 0})
     return {"santri": santri, "nilai": nilai}
 
-@api.get("/rapor/{santri_id}")
-async def rapor_pdf(santri_id: str, user: dict = Depends(get_current_user)):
-    # same access rules as get_nilai_santri
-    if user["role"] == "wali" and santri_id not in user.get("linked_santri_ids", []):
-        raise HTTPException(403, "Anda tidak memiliki akses ke rapor ini")
-    if user["role"] == "lembaga":
-        s = await db.santri.find_one({"id": santri_id})
-        if not s or s.get("lembaga_id") != user.get("lembaga_id"):
-            raise HTTPException(403, "Santri bukan milik lembaga Anda")
+async def _build_rapor_pdf(santri_id: str) -> Optional[bytes]:
     santri = await db.santri.find_one({"id": santri_id}, {"_id": 0})
     if not santri:
-        raise HTTPException(404, "Santri tidak ditemukan")
+        return None
     nilai = await db.nilai.find({"santri_id": santri_id}, {"_id": 0}).sort("mata_pelajaran", 1).to_list(500)
 
     buf = io.BytesIO()
@@ -499,20 +575,33 @@ async def rapor_pdf(santri_id: str, user: dict = Depends(get_current_user)):
     story.append(Paragraph("PONDOK PESANTREN AL-HIKMAH", title_style))
     story.append(Paragraph("Rapor Nilai Semester · Portal Pesantren Al-Hikmah", sub_style))
 
+    # Photo (if any)
+    photo_cell = ""
+    if santri.get("foto_path"):
+        try:
+            img_bytes, _ = get_object(santri["foto_path"])
+            photo_cell = RLImage(io.BytesIO(img_bytes), width=3*cm, height=3*cm)
+        except Exception as e:
+            logger.warning(f"Gagal muat foto santri untuk rapor: {e}")
+            photo_cell = ""
+
     info = [
-        ["Nama Santri", santri.get("nama", "-"), "NIS", santri.get("nis", "-")],
-        ["Kode Unik", santri.get("kode_unik", "-"), "Kelas", f"{santri.get('jenjang','')} · {santri.get('kelas','')}"],
-        ["Lembaga", santri.get("lembaga_nama", "-"), "Jenis Kelamin", santri.get("jenis_kelamin", "-")],
+        [photo_cell, "Nama Santri", santri.get("nama", "-"), "NIS", santri.get("nis", "-")],
+        ["",         "Kode Unik",   santri.get("kode_unik", "-"), "Kelas", f"{santri.get('jenjang','')} · {santri.get('kelas','')}"],
+        ["",         "Lembaga",     santri.get("lembaga_nama", "-"), "Jenis Kelamin", santri.get("jenis_kelamin", "-")],
     ]
-    info_t = Table(info, colWidths=[3.5*cm, 6*cm, 3.5*cm, 4*cm])
+    info_t = Table(info, colWidths=[3.2*cm, 2.5*cm, 5*cm, 3*cm, 3.5*cm])
     info_t.setStyle(TableStyle([
-        ('BACKGROUND', (0,0), (0,-1), colors.HexColor('#F1F5F9')),
-        ('BACKGROUND', (2,0), (2,-1), colors.HexColor('#F1F5F9')),
-        ('TEXTCOLOR', (0,0), (0,-1), colors.HexColor('#475569')),
-        ('TEXTCOLOR', (2,0), (2,-1), colors.HexColor('#475569')),
+        ('SPAN', (0,0), (0,-1)),
+        ('BACKGROUND', (1,0), (1,-1), colors.HexColor('#F1F5F9')),
+        ('BACKGROUND', (3,0), (3,-1), colors.HexColor('#F1F5F9')),
+        ('TEXTCOLOR', (1,0), (1,-1), colors.HexColor('#475569')),
+        ('TEXTCOLOR', (3,0), (3,-1), colors.HexColor('#475569')),
         ('FONTSIZE', (0,0), (-1,-1), 9),
+        ('VALIGN', (0,0), (-1,-1), 'MIDDLE'),
         ('BOTTOMPADDING', (0,0), (-1,-1), 6), ('TOPPADDING', (0,0), (-1,-1), 6),
-        ('GRID', (0,0), (-1,-1), 0.25, colors.HexColor('#E2E8F0')),
+        ('GRID', (1,0), (-1,-1), 0.25, colors.HexColor('#E2E8F0')),
+        ('BOX', (0,0), (0,-1), 0.5, colors.HexColor('#065F46')),
     ]))
     story.append(info_t)
     story.append(Spacer(1, 0.6*cm))
@@ -552,8 +641,73 @@ async def rapor_pdf(santri_id: str, user: dict = Depends(get_current_user)):
     story.append(Paragraph("<i>Dokumen ini digenerate otomatis oleh Portal Pesantren Al-Hikmah.<br/>Barakallahu fiikum.</i>", label_style))
     doc.build(story)
     buf.seek(0)
-    return StreamingResponse(buf, media_type="application/pdf",
+    return buf.read()
+
+async def _upload_rapor_and_get_url(santri_id: str) -> Optional[str]:
+    """Generate rapor PDF, upload to storage, return public media URL."""
+    pdf = await _build_rapor_pdf(santri_id)
+    if not pdf:
+        return None
+    path = f"{APP_PREFIX}/rapor/{santri_id}/{uuid.uuid4().hex}.pdf"
+    try:
+        put_object(path, pdf, "application/pdf")
+    except Exception as e:
+        logger.error(f"Gagal upload rapor ke storage: {e}")
+        return None
+    token = await create_media_token(path, "application/pdf", ttl_seconds=60*60*24*90)
+    return public_media_url(token)
+
+@api.get("/rapor/{santri_id}")
+async def rapor_pdf(santri_id: str, user: dict = Depends(get_current_user)):
+    if user["role"] == "wali" and santri_id not in user.get("linked_santri_ids", []):
+        raise HTTPException(403, "Anda tidak memiliki akses ke rapor ini")
+    if user["role"] == "lembaga":
+        s = await db.santri.find_one({"id": santri_id})
+        if not s or s.get("lembaga_id") != user.get("lembaga_id"):
+            raise HTTPException(403, "Santri bukan milik lembaga Anda")
+    pdf = await _build_rapor_pdf(santri_id)
+    if not pdf:
+        raise HTTPException(404, "Santri tidak ditemukan")
+    santri = await db.santri.find_one({"id": santri_id}, {"_id": 0})
+    return StreamingResponse(io.BytesIO(pdf), media_type="application/pdf",
         headers={"Content-Disposition": f"attachment; filename=rapor_{santri.get('nis','santri')}.pdf"})
+
+@api.post("/rapor/{santri_id}/kirim-wa")
+async def kirim_rapor_wa_self(santri_id: str, user: dict = Depends(require_roles("wali"))):
+    if santri_id not in user.get("linked_santri_ids", []):
+        raise HTTPException(403, "Anda tidak memiliki akses ke rapor ini")
+    url = await _upload_rapor_and_get_url(santri_id)
+    if not url:
+        raise HTTPException(500, "Gagal menyiapkan rapor")
+    santri = await db.santri.find_one({"id": santri_id}, {"_id": 0})
+    body = f"Assalamu'alaikum {user['nama']},\n\nBerikut rapor {santri['nama']} ({santri['nis']}).\nBarakallahu fiikum."
+    r = send_whatsapp(user.get("no_hp", ""), body, media_url=url)
+    if not r["sent"]:
+        return {"message": "Rapor siap. Twilio belum aktif, silakan unduh manual.", "url_rapor": url, "wa_terkirim": False}
+    return {"message": "Rapor dikirim ke WhatsApp Anda", "wa_terkirim": True}
+
+@api.post("/rapor/broadcast")
+async def broadcast_rapor(_: dict = Depends(require_roles("admin"))):
+    """Kirim rapor PDF ke seluruh wali yang punya anak terikat."""
+    walis = await db.users.find({"role": "wali", "linked_santri_ids": {"$exists": True, "$ne": []}}, {"_id": 0}).to_list(2000)
+    total_wali = 0
+    total_pesan = 0
+    total_terkirim = 0
+    for wali in walis:
+        total_wali += 1
+        for sid in wali.get("linked_santri_ids", []):
+            url = await _upload_rapor_and_get_url(sid)
+            if not url:
+                continue
+            santri = await db.santri.find_one({"id": sid}, {"_id": 0})
+            if not santri:
+                continue
+            body = f"Assalamu'alaikum {wali['nama']},\n\nBerikut rapor semester untuk {santri['nama']} ({santri['nis']}).\nBarakallahu fiikum,\nPondok Pesantren Al-Hikmah."
+            r = send_whatsapp(wali.get("no_hp", ""), body, media_url=url)
+            total_pesan += 1
+            if r["sent"]:
+                total_terkirim += 1
+    return {"message": "Broadcast rapor selesai", "total_wali": total_wali, "total_pesan": total_pesan, "wa_terkirim": total_terkirim, "wa_enabled": TWILIO_ENABLED}
 
 # ---------- Wali link ----------
 @api.post("/wali/link-santri")
@@ -568,6 +722,86 @@ async def link_santri(body: LinkSantriIn, user: dict = Depends(require_roles("wa
         {"$addToSet": {"linked_santri_ids": sid}},
     )
     return {"message": f"Berhasil menghubungkan dengan {santri['nama']}", "santri": {k: v for k, v in santri.items() if k != "_id"}}
+
+# ---------- Password Reset ----------
+@api.post("/auth/forgot-password")
+async def forgot_password(body: ForgotPasswordIn):
+    email = body.email.lower().strip()
+    user = await db.users.find_one({"email": email})
+    # Do not leak whether the email is registered
+    if not user:
+        return {"message": "Jika email terdaftar, kode OTP telah dikirim.", "otp_terkirim_via_wa": False}
+    otp = f"{random.randint(0, 999999):06d}"
+    await db.password_reset_otps.delete_many({"email": email})
+    await db.password_reset_otps.insert_one({
+        "email": email, "otp": otp,
+        "expires_at": (now_utc() + timedelta(minutes=15)).isoformat(),
+        "created_at": now_utc().isoformat(),
+    })
+    logger.info(f"[RESET-OTP] {email} -> {otp}")
+    wa_res = send_whatsapp(user.get("no_hp", ""), f"Kode reset kata sandi Portal Pesantren: *{otp}*\nBerlaku 15 menit. Abaikan jika Anda tidak meminta reset.")
+    resp = {"message": "Jika email terdaftar, kode OTP telah dikirim.", "otp_terkirim_via_wa": wa_res["sent"]}
+    if not wa_res["sent"]:
+        resp["demo_otp"] = otp
+    return resp
+
+@api.post("/auth/reset-password")
+async def reset_password(body: ResetPasswordIn):
+    email = body.email.lower().strip()
+    rec = await db.password_reset_otps.find_one({"email": email, "otp": body.otp})
+    if not rec:
+        raise HTTPException(400, "Kode OTP salah atau kadaluarsa")
+    if datetime.fromisoformat(rec["expires_at"]) < now_utc():
+        await db.password_reset_otps.delete_many({"email": email})
+        raise HTTPException(400, "Kode OTP kadaluarsa")
+    if len(body.password_baru) < 6:
+        raise HTTPException(400, "Kata sandi baru minimal 6 karakter")
+    await db.users.update_one({"email": email}, {"$set": {"password_hash": hash_password(body.password_baru)}})
+    await db.password_reset_otps.delete_many({"email": email})
+    return {"message": "Kata sandi berhasil diubah. Silakan login."}
+
+# ---------- Santri Foto ----------
+@api.post("/santri/{santri_id}/foto")
+async def upload_santri_foto(santri_id: str, file: UploadFile = File(...), _: dict = Depends(require_roles("admin"))):
+    santri = await db.santri.find_one({"id": santri_id})
+    if not santri:
+        raise HTTPException(404, "Santri tidak ditemukan")
+    ct = file.content_type or "application/octet-stream"
+    if not ct.startswith("image/"):
+        raise HTTPException(400, "File harus berupa gambar (jpg/png/webp)")
+    data = await file.read()
+    if len(data) > 3 * 1024 * 1024:
+        raise HTTPException(400, "Ukuran gambar maksimal 3MB")
+    ext = ct.split("/")[-1].split(";")[0] or "bin"
+    path = f"{APP_PREFIX}/santri/{santri_id}/{uuid.uuid4().hex}.{ext}"
+    try:
+        put_object(path, data, ct)
+    except HTTPException:
+        raise
+    except Exception as e:
+        raise HTTPException(500, f"Gagal upload foto: {e}")
+    token = await create_media_token(path, ct, ttl_seconds=60*60*24*365)
+    foto_url = public_media_url(token)
+    await db.santri.update_one({"id": santri_id}, {"$set": {"foto_path": path, "foto_url": foto_url, "foto_updated_at": now_utc().isoformat()}})
+    return {"message": "Foto santri diperbarui", "foto_url": foto_url}
+
+# ---------- Public Media ----------
+@api.get("/media/{token}")
+async def public_media(token: str):
+    rec = await db.media_tokens.find_one({"token": token})
+    if not rec:
+        raise HTTPException(404, "Media tidak ditemukan")
+    try:
+        exp = datetime.fromisoformat(rec["expires_at"])
+        if exp < now_utc():
+            raise HTTPException(410, "Tautan media kadaluarsa")
+    except ValueError:
+        pass
+    try:
+        data, ct = get_object(rec["storage_path"])
+    except Exception:
+        raise HTTPException(404, "File tidak dapat dimuat")
+    return Response(content=data, media_type=rec.get("content_type") or ct or "application/octet-stream")
 
 # ---------- Berita ----------
 @api.get("/berita")
@@ -591,7 +825,16 @@ async def create_berita(body: BeritaIn, user: dict = Depends(require_roles("admi
         "author": user["nama"], "created_at": now_utc().isoformat(),
     }
     await db.berita.insert_one(item)
-    return clean(item)
+    broadcast_stats = {"wa_terkirim": 0, "total_wali": 0}
+    if body.broadcast_wa:
+        walis = await db.users.find({"role": "wali"}, {"_id": 0}).to_list(5000)
+        broadcast_stats["total_wali"] = len(walis)
+        for wali in walis:
+            msg = f"Assalamu'alaikum {wali['nama']},\n\n📢 *Kabar baru dari Al-Hikmah:*\n_{body.judul}_\n\n{body.ringkasan}\n\nBaca selengkapnya di portal pesantren."
+            r = send_whatsapp(wali.get("no_hp", ""), msg)
+            if r["sent"]:
+                broadcast_stats["wa_terkirim"] += 1
+    return {**clean(item), "broadcast": broadcast_stats}
 
 @api.delete("/berita/{berita_id}")
 async def delete_berita(berita_id: str, _: dict = Depends(require_roles("admin"))):
@@ -774,6 +1017,10 @@ async def seed():
 
 @app.on_event("startup")
 async def startup_event():
+    try:
+        init_storage()
+    except Exception as e:
+        logger.warning(f"Storage init warning: {e}")
     try:
         await seed()
     except Exception as e:

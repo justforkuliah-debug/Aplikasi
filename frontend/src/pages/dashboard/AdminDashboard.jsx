@@ -10,9 +10,11 @@ import { Table, TableHeader, TableBody, TableRow, TableHead, TableCell } from "@
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogDescription, DialogTrigger } from "@/components/ui/dialog";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Badge } from "@/components/ui/badge";
+import { Checkbox } from "@/components/ui/checkbox";
+import { Avatar, AvatarImage, AvatarFallback } from "@/components/ui/avatar";
 import RichTextEditor from "@/components/RichTextEditor";
 import { toast } from "sonner";
-import { Download, Upload, Plus, Users, Building2, FileText, Newspaper, Search } from "lucide-react";
+import { Download, Upload, Plus, Users, Building2, FileText, Newspaper, Search, Camera, Send } from "lucide-react";
 
 export default function AdminDashboard() {
   const [stats, setStats] = useState({});
@@ -69,7 +71,10 @@ function SantriTab() {
   const [q, setQ] = useState("");
   const [jenjang, setJenjang] = useState("all");
   const [kelas, setKelas] = useState("all");
+  const [broadcasting, setBroadcasting] = useState(false);
   const fileRef = useRef();
+  const photoInput = useRef();
+  const photoTargetId = useRef(null);
 
   const load = () => api.get("/santri").then((r) => setItems(r.data));
   useEffect(() => { load(); }, []);
@@ -108,6 +113,30 @@ function SantriTab() {
     e.target.value = "";
   };
 
+  const openPhoto = (id) => { photoTargetId.current = id; photoInput.current.click(); };
+  const uploadPhoto = async (e) => {
+    const f = e.target.files[0]; const id = photoTargetId.current;
+    if (!f || !id) return;
+    const fd = new FormData(); fd.append("file", f);
+    try {
+      const { data } = await api.post(`/santri/${id}/foto`, fd);
+      toast.success("Foto santri berhasil diunggah");
+      load();
+    } catch (err) { toast.error(formatErr(err)); }
+    e.target.value = "";
+  };
+
+  const broadcastRapor = async () => {
+    if (!window.confirm("Kirim rapor PDF ke seluruh wali via WhatsApp?")) return;
+    setBroadcasting(true);
+    try {
+      const { data } = await api.post("/rapor/broadcast");
+      const suffix = data.wa_enabled ? `Terkirim ${data.wa_terkirim}/${data.total_pesan} pesan` : "Twilio belum aktif — rapor sudah tersimpan di cloud";
+      toast.success(`Broadcast selesai · ${suffix}`);
+    } catch (err) { toast.error(formatErr(err)); }
+    finally { setBroadcasting(false); }
+  };
+
   return (
     <Card className="rounded-2xl">
       <CardContent className="p-6">
@@ -116,10 +145,14 @@ function SantriTab() {
             <h3 className="font-display text-xl font-semibold text-slate-900">Data Induk Santri</h3>
             <p className="text-sm text-slate-500">Upsert berbasis NIS – aman untuk pembaruan tanpa memutus akun Wali.</p>
           </div>
-          <div className="flex gap-2">
+          <div className="flex gap-2 flex-wrap">
+            <Button data-testid="admin-broadcast-rapor" variant="outline" onClick={broadcastRapor} disabled={broadcasting} className="border-emerald-200 text-emerald-800 hover:bg-emerald-50">
+              <Send className="w-4 h-4 mr-2"/> {broadcasting ? "Mengirim..." : "Broadcast Rapor WA"}
+            </Button>
             <Button data-testid="admin-template-santri" variant="outline" onClick={downloadTemplate}><Download className="w-4 h-4 mr-2"/> Template</Button>
             <Button data-testid="admin-upload-santri" onClick={() => fileRef.current.click()} className="bg-emerald-700 hover:bg-emerald-800"><Upload className="w-4 h-4 mr-2"/> Unggah Excel</Button>
             <input ref={fileRef} type="file" accept=".xlsx,.xls" hidden onChange={upload} />
+            <input ref={photoInput} type="file" accept="image/*" hidden onChange={uploadPhoto} />
           </div>
         </div>
         <div className="flex gap-3 mb-4 flex-wrap">
@@ -145,20 +178,32 @@ function SantriTab() {
         </div>
         <Table>
           <TableHeader><TableRow>
+            <TableHead>Foto</TableHead>
             <TableHead>NIS</TableHead><TableHead>Nama</TableHead><TableHead>Kode Unik</TableHead>
-            <TableHead>Lembaga</TableHead><TableHead>Kelas</TableHead>
+            <TableHead>Lembaga</TableHead><TableHead>Kelas</TableHead><TableHead>Aksi</TableHead>
           </TableRow></TableHeader>
           <TableBody>
             {filtered.map((s) => (
               <TableRow key={s.id} data-testid={`santri-row-${s.nis}`}>
+                <TableCell>
+                  <Avatar className="w-10 h-10">
+                    <AvatarImage src={s.foto_url || undefined} alt={s.nama}/>
+                    <AvatarFallback className="bg-emerald-100 text-emerald-800 text-xs">{s.nama?.split(" ").map(w=>w[0]).slice(0,2).join("")}</AvatarFallback>
+                  </Avatar>
+                </TableCell>
                 <TableCell className="font-mono text-sm">{s.nis}</TableCell>
                 <TableCell className="font-medium">{s.nama}</TableCell>
                 <TableCell><Badge variant="outline" className="font-mono text-emerald-700 border-emerald-200 bg-emerald-50">{s.kode_unik}</Badge></TableCell>
                 <TableCell>{s.lembaga_nama}</TableCell>
                 <TableCell>{s.kelas}</TableCell>
+                <TableCell>
+                  <Button data-testid={`santri-photo-${s.nis}`} variant="outline" size="sm" onClick={() => openPhoto(s.id)}>
+                    <Camera className="w-3.5 h-3.5 mr-1"/> Foto
+                  </Button>
+                </TableCell>
               </TableRow>
             ))}
-            {filtered.length === 0 && <TableRow><TableCell colSpan={5} className="text-center text-slate-500 py-8">Tidak ada santri yang cocok</TableCell></TableRow>}
+            {filtered.length === 0 && <TableRow><TableCell colSpan={7} className="text-center text-slate-500 py-8">Tidak ada santri yang cocok</TableCell></TableRow>}
           </TableBody>
         </Table>
       </CardContent>
@@ -218,12 +263,20 @@ function LembagaTab() {
 function BeritaTab() {
   const [items, setItems] = useState([]);
   const [open, setOpen] = useState(false);
-  const [f, setF] = useState({ judul:"", ringkasan:"", konten:"", gambar_url:"" });
+  const [f, setF] = useState({ judul:"", ringkasan:"", konten:"", gambar_url:"", broadcast_wa: false });
   const load = () => api.get("/berita").then((r) => setItems(r.data));
   useEffect(() => { load(); }, []);
   const submit = async (e) => {
     e.preventDefault();
-    try { await api.post("/berita", f); toast.success("Berita dipublikasikan"); setOpen(false); setF({judul:"", ringkasan:"", konten:"", gambar_url:""}); load(); }
+    try {
+      const { data } = await api.post("/berita", f);
+      if (f.broadcast_wa) {
+        toast.success(`Berita dipublikasikan & broadcast: ${data.broadcast?.wa_terkirim || 0}/${data.broadcast?.total_wali || 0} pesan terkirim`);
+      } else {
+        toast.success("Berita dipublikasikan");
+      }
+      setOpen(false); setF({judul:"", ringkasan:"", konten:"", gambar_url:"", broadcast_wa: false}); load();
+    }
     catch (err) { toast.error(formatErr(err)); }
   };
   const del = async (id) => { await api.delete(`/berita/${id}`); toast.success("Berita dihapus"); load(); };
@@ -247,6 +300,13 @@ function BeritaTab() {
                   <RichTextEditor value={f.konten} onChange={(v)=>setF({...f, konten:v})} />
                 </div>
                 <div className="space-y-1"><Label>URL Gambar (opsional)</Label><Input value={f.gambar_url} onChange={(e)=>setF({...f, gambar_url:e.target.value})} placeholder="https://..."/></div>
+                <label className="flex items-start gap-3 p-3 border border-slate-200 rounded-lg cursor-pointer hover:bg-emerald-50/40">
+                  <Checkbox data-testid="berita-broadcast-cb" checked={f.broadcast_wa} onCheckedChange={(v)=>setF({...f, broadcast_wa: !!v})} className="mt-0.5"/>
+                  <div>
+                    <div className="text-sm font-medium text-slate-900">Kirim notifikasi WhatsApp ke seluruh wali</div>
+                    <div className="text-xs text-slate-500">Judul & ringkasan akan dikirim otomatis ke semua wali santri.</div>
+                  </div>
+                </label>
                 <Button data-testid="berita-submit" type="submit" className="w-full bg-emerald-700 hover:bg-emerald-800">Publikasikan</Button>
               </form>
             </DialogContent>
