@@ -1,0 +1,23 @@
+{
+  "summary": "Iteration 2 full-stack test: added 8 new backend tests (31 total, all passing) covering WA fallback (register/login-unverified/resend all return otp_terkirim_via_wa=false + demo_otp), Rapor PDF download (200, application/pdf, >1KB, %PDF magic bytes), Rapor 403 on unlinked santri, nilai upload response now includes notifikasi_wa_terkirim=0, TipTap HTML persistence in berita, and seed berita contains h3/ul/strong. Frontend: verified wali-rapor-{nis} buttons for both anak, actual PDF download (3280 bytes) via wali dashboard, admin-santri-search filters client-side (5->1 for 'Ahmad'), all 12 TipTap toolbar testids visible (rich-text-editor, rte-editor, rte-bold/italic/h2/h3/ul/ol/quote/link/undo/redo), TipTap actually emits proper HTML (<h3>, <strong>, <ul>), lembaga-santri-search works ('Aisyah'->1 row), and public BeritaDetail renders seed HTML with formatting (h3=1, ul=1, strong=3, no raw tags leaked). Screenshot confirms 'Pembukaan Tahun Ajaran Baru 1446 H' page renders heading 'Agenda Tahun Ini', bullet list, and bold text correctly.",
+  "backend_issues": {"critical": [], "minor": []},
+  "frontend_issues": {"ui_bugs": [], "integration_issues": [], "design_issues": []},
+  "test_report_links": ["/app/backend/tests/backend_test.py", "/app/test_reports/pytest/pytest_results.xml"],
+  "action_items": [],
+  "critical_code_review_comments": [
+    "server.py upload_nilai: santri_ids_updated is derived from DataFrame NIS values but variable name says 'ids' while it holds NIS strings – purely naming clarity",
+    "server.py rapor: TableStyle recalculated per semester – acceptable for MVP scale; no issue",
+    "RichTextEditor.jsx: useEffect dep uses `value === \"\"` bool trick to reset only on empty; works but eslint-disabled – prefer explicit prop like `resetKey` if reused elsewhere",
+    "server.py still 785 lines – consider splitting into routers when adding features 6+",
+    "demo_otp returned in API responses is intentional for Twilio-disabled dev mode; MUST be gated behind DEBUG flag before production deploy",
+    "send_whatsapp is called synchronously in HTTP handlers; when Twilio is enabled it will add latency – consider fastapi BackgroundTasks"
+  ],
+  "updated_files": ["/app/backend/tests/backend_test.py"],
+  "success_rate": {"backend": "100% (31/31)", "frontend": "100%"},
+  "test_credentials": "admin@pesantren.id/admin123, lembaga@pesantren.id/lembaga123, wali@pesantren.id/wali123",
+  "seed_data_creation": "Added: TEST_wafb_*, TEST_unv_*, TEST_rs_* wali accounts (unverified/verified) via register endpoint; TEST_HTML_Berita cleaned up; TEST_MAPEL nilai row for NIS 20240001. Persistent from iter1: 1 TEST_Isolated santri.",
+  "retest_needed": false,
+  "main_agent_can_self_test": true,
+  "context_for_next_testing_agent": "31 pytest tests reusable at /app/backend/tests/backend_test.py. Twilio env intentionally empty; if credentials added, demo_otp key will disappear from responses and notifikasi_wa_terkirim will become >0 – tests that assert those exact values need adjustment. Wali dashboard defaults to first anak tab; rapor PDF button is `wali-rapor-{nis}`. RichTextEditor testids all present. Public berita renders via dangerouslySetInnerHTML inside .prose (Tailwind typography).",
+  "rca of the issue": "N/A – all requested iteration-2 features passed."
+}

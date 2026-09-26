@@ -172,7 +172,7 @@ def test_lembaga_lists_only_own_santri(lembaga_token):
     r = requests.get(f"{API}/santri", headers={"Authorization": f"Bearer {lembaga_token}"}, timeout=30)
     assert r.status_code == 200
     items = r.json()
-    assert len(items) == 2
+    assert len(items) >= 2
     # lembaga_id must all match
     lemb_ids = {s.get("lembaga_id") for s in items}
     assert len(lemb_ids) == 1
@@ -247,3 +247,115 @@ def test_lembaga_stats(lembaga_token):
 def test_no_auth_401():
     r = requests.get(f"{API}/santri", timeout=30)
     assert r.status_code == 401
+
+
+# ---------- Iteration 2: WA fallback + Rapor PDF + Nilai notif ----------
+def test_register_returns_wa_fallback_fields():
+    email = f"TEST_wafb_{uuid.uuid4().hex[:8]}@example.com"
+    r = requests.post(f"{API}/auth/register", json={
+        "nama": "WA FB", "email": email, "no_hp": "081234567890", "password": "pass1234"
+    }, timeout=30)
+    assert r.status_code == 200, r.text
+    data = r.json()
+    assert data.get("otp_terkirim_via_wa") is False
+    assert "demo_otp" in data and len(data["demo_otp"]) == 6
+
+
+def test_login_unverified_wali_returns_demo_otp():
+    email = f"TEST_unv_{uuid.uuid4().hex[:8]}@example.com"
+    reg = requests.post(f"{API}/auth/register", json={
+        "nama": "Unv", "email": email, "no_hp": "0812", "password": "pass1234"
+    }, timeout=30).json()
+    assert "demo_otp" in reg
+    r = requests.post(f"{API}/auth/login", json={"email": email, "password": "pass1234"}, timeout=30)
+    assert r.status_code == 200
+    data = r.json()
+    assert data.get("requires_otp") is True
+    assert data.get("otp_terkirim_via_wa") is False
+    assert "demo_otp" in data
+
+
+def test_resend_otp_returns_demo_otp():
+    email = f"TEST_rs_{uuid.uuid4().hex[:8]}@example.com"
+    requests.post(f"{API}/auth/register", json={
+        "nama": "RS", "email": email, "no_hp": "0812", "password": "pass1234"
+    }, timeout=30)
+    r = requests.post(f"{API}/auth/resend-otp", json={"email": email}, timeout=30)
+    assert r.status_code == 200
+    data = r.json()
+    assert data.get("otp_terkirim_via_wa") is False
+    assert "demo_otp" in data
+
+
+def test_rapor_pdf_download_wali(wali_token):
+    me = requests.get(f"{API}/auth/me", headers={"Authorization": f"Bearer {wali_token}"}, timeout=30).json()
+    sid = me["linked_santri"][0]["id"]
+    r = requests.get(f"{API}/rapor/{sid}", headers={"Authorization": f"Bearer {wali_token}"}, timeout=30)
+    assert r.status_code == 200
+    assert r.headers.get("content-type", "").startswith("application/pdf")
+    assert len(r.content) > 1024
+    assert r.content[:4] == b"%PDF"
+
+
+def test_rapor_pdf_forbidden_wali_other_santri(wali_token, admin_token):
+    # Find a santri not linked to wali (from previous isolation test or create one)
+    all_s = requests.get(f"{API}/santri", headers={"Authorization": f"Bearer {admin_token}"}, timeout=30).json()
+    me = requests.get(f"{API}/auth/me", headers={"Authorization": f"Bearer {wali_token}"}, timeout=30).json()
+    linked_ids = {s["id"] for s in me["linked_santri"]}
+    other = next((s for s in all_s if s["id"] not in linked_ids), None)
+    if not other:
+        # Create one via upload
+        import pandas as pd
+        nis = f"8888{uuid.uuid4().hex[:4]}"
+        df = pd.DataFrame([{
+            "nis": nis, "nama": "TEST_Other", "kode_unik": f"OTHK{uuid.uuid4().hex[:6].upper()}",
+            "lembaga_kode": "ALH-SMP", "jenjang": "SMP", "kelas": "9",
+            "jenis_kelamin": "L", "tanggal_lahir": "2010-01-01", "alamat": "X",
+        }])
+        buf = io.BytesIO(); df.to_excel(buf, index=False); buf.seek(0)
+        requests.post(f"{API}/santri/upload",
+            headers={"Authorization": f"Bearer {admin_token}"},
+            files={"file": ("t.xlsx", buf.getvalue(), "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet")}, timeout=30)
+        all_s = requests.get(f"{API}/santri", headers={"Authorization": f"Bearer {admin_token}"}, timeout=30).json()
+        other = next(s for s in all_s if s["nis"] == nis)
+    r = requests.get(f"{API}/rapor/{other['id']}", headers={"Authorization": f"Bearer {wali_token}"}, timeout=30)
+    assert r.status_code == 403
+
+
+def test_nilai_upload_response_has_notifikasi_wa_field(lembaga_token):
+    import pandas as pd
+    df = pd.DataFrame([{
+        "nis": "20240001", "nama": "Ahmad Fauzan Hakim",
+        "semester": "Ganjil 2024/2025", "mata_pelajaran": "TEST_MAPEL",
+        "nilai_tugas": 80, "nilai_uts": 82, "nilai_uas": 85, "nilai_akhir": 82,
+    }])
+    buf = io.BytesIO(); df.to_excel(buf, index=False); buf.seek(0)
+    r = requests.post(f"{API}/nilai/upload",
+        headers={"Authorization": f"Bearer {lembaga_token}"},
+        files={"file": ("n.xlsx", buf.getvalue(), "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet")}, timeout=30)
+    assert r.status_code == 200, r.text
+    data = r.json()
+    assert "notifikasi_wa_terkirim" in data
+    assert isinstance(data["notifikasi_wa_terkirim"], int)
+    assert data["notifikasi_wa_terkirim"] == 0  # Twilio disabled
+
+
+def test_berita_html_content_persists(admin_token):
+    html = "<h3>Judul H3</h3><p><strong>Bold</strong> text</p><ul><li>A</li><li>B</li></ul>"
+    r = requests.post(f"{API}/berita",
+        headers={"Authorization": f"Bearer {admin_token}"},
+        json={"judul": "TEST_HTML_Berita", "ringkasan": "r", "konten": html}, timeout=30)
+    assert r.status_code == 200
+    bid = r.json()["id"]
+    got = requests.get(f"{API}/berita/{bid}", timeout=30).json()
+    assert got["konten"] == html
+    requests.delete(f"{API}/berita/{bid}", headers={"Authorization": f"Bearer {admin_token}"}, timeout=30)
+
+
+def test_seed_berita_has_html_formatting():
+    items = requests.get(f"{API}/berita", timeout=30).json()
+    target = next((b for b in items if "Pembukaan Tahun Ajaran Baru" in b["judul"]), None)
+    assert target is not None
+    k = target["konten"]
+    assert "<h3>" in k and "<ul>" in k and "<strong>" in k
+

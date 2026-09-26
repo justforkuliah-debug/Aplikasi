@@ -18,28 +18,38 @@ Website Sekolah/Pesantren dinamis. Frontend React (Bahasa Indonesia, nuansa Isla
 - Frontend: React 19 + React Router 7, TanStack Query provider, Tailwind + Shadcn UI, Sonner toast. Axios instance dengan interceptor token. Font Outfit + Plus Jakarta Sans.
 - MongoDB collections: `users`, `otps`, `lembaga`, `santri` (indexed NIS + kode_unik), `nilai` (upserted by santri+semester+mapel), `berita`, `pendaftaran`.
 
-## What's Been Implemented (26 Feb 2026)
+## What's Been Implemented
+### Iterasi 1 (26 Feb 2026)
 - ✅ Landing page (hero + fitur + berita + CTA demo credentials)
 - ✅ Public: /berita list + detail, /pendaftaran form
 - ✅ Auth: register wali (mock OTP), login (role-based), verify-otp, resend-otp, /me
 - ✅ Admin dashboard: 5 stat cards + Tab Santri (Template + Upsert Excel by NIS) + Tab Lembaga (create) + Tab Berita (CRUD) + Tab Pendaftaran
-- ✅ Lembaga dashboard: Upload nilai Excel (validasi lembaga_id, tolak baris NIS bukan miliknya), list santri lembaga
-- ✅ Wali dashboard: Link santri via kode unik + Tabs per anak (data + tabel nilai per mata pelajaran)
-- ✅ RBAC + double-validation (wali tidak bisa lihat nilai anak lain lewat manipulasi URL)
-- ✅ Seed idempotent: 1 admin, 1 lembaga ALH-SMP, 2 santri (SANTRI001/002), 10 nilai (5 mapel × 2 anak), 3 berita, wali auto-linked.
-- ✅ 23/23 backend tests + full frontend flow pass.
+- ✅ Lembaga dashboard: Upload nilai Excel (validasi lembaga_id), list santri lembaga
+- ✅ Wali dashboard: Link santri via kode unik + Tabs per anak (tabel nilai)
+- ✅ RBAC + double-validation URL-tamper protection
+- ✅ Seed idempotent (1 admin + 1 lembaga + 2 santri + 10 nilai + 3 berita + 1 wali auto-linked)
+- ✅ 23/23 backend tests pass
+
+### Iterasi 2 (26 Sep 2026)
+- ✅ Twilio WhatsApp integration untuk OTP + notifikasi nilai — dengan **graceful fallback** ke `demo_otp` saat env kosong (via `send_whatsapp()` helper)
+- ✅ Rapor PDF endpoint `/api/rapor/{santri_id}` (ReportLab) dengan header pesantren, tabel nilai per semester + rata-rata + predikat A/B/C/D; tombol "Unduh Rapor PDF" di WaliDashboard
+- ✅ Notifikasi WA otomatis ke wali setelah lembaga upload nilai (response mengandung `notifikasi_wa_terkirim`)
+- ✅ Editor rich-text TipTap (`@tiptap/react` + StarterKit + Link) di Admin BeritaTab — toolbar Bold/Italic/H2/H3/UL/OL/Quote/HR/Link/Undo/Redo; BeritaDetail render HTML via `dangerouslySetInnerHTML` + Tailwind Typography (`.prose`)
+- ✅ Pencarian & filter santri client-side di Admin (search NIS/nama/kode/lembaga + filter jenjang + filter kelas) & Lembaga (search + filter kelas)
+- ✅ Seed berita di-upsert dengan konten HTML kaya (h3 + ul + strong)
+- ✅ 31/31 backend tests pass (+8 baru)
 
 ## Backlog (P1/P2)
-- P1: Real OTP gateway (Twilio SMS / Resend email) — currently MOCKED (demo_otp di response)
-- P1: Rate limiting login/register + password reset endpoint
-- P1: Export nilai wali ke PDF rapor
-- P2: Rich text editor untuk berita + kategori/tag
-- P2: Notifikasi wali saat nilai baru dirilis (email/WhatsApp)
-- P2: Admin dashboard: edit santri via form (bukan hanya Excel), edit berita
-- P2: Upload gambar berita ke object storage (bukan URL manual)
-- P2: JWT rotation + httpOnly cookie (saat ini localStorage — XSS risk)
-- P2: Pagination + search di tabel santri/pendaftaran
-- P2: Multi-lembaga per admin (jenjang SD/SMP/SMA)
+- P1: Isi env `TWILIO_ACCOUNT_SID`, `TWILIO_AUTH_TOKEN`, `TWILIO_WHATSAPP_NUMBER` untuk aktifkan pengiriman WA nyata (kode sudah siap, hanya perlu credential).
+- P1: Password reset flow, rate limiting login/register.
+- P1: Gate `demo_otp` di response di balik flag DEBUG sebelum produksi.
+- P2: Upload gambar berita via Emergent Object Storage (masih URL manual).
+- P2: Notifikasi berita ke wali via WA saat admin publish berita.
+- P2: Kirim rapor PDF sebagai attachment WA/Email.
+- P2: `send_whatsapp` pindah ke FastAPI BackgroundTasks (kurangi latency HTTP).
+- P2: Pagination + server-side search di tabel santri/pendaftaran (saat ini client-side).
+- P2: JWT rotation + httpOnly cookie (saat ini localStorage).
+- P2: Refaktor `server.py` (785 baris) ke modular routers.
 
 ## Known Notes
 - OTP di-**MOCKED**: server mengembalikan `demo_otp` di response register/login untuk mode demo. Wajib diganti dengan gateway asli sebelum produksi.
