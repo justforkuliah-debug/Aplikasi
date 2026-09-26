@@ -1,0 +1,25 @@
+{
+  "summary": "Iteration 3 full-stack test: added 17 new backend tests (48 total, all passing) covering password reset via OTP (forgot-password with demo_otp, unknown email no-leak, wrong OTP 400, success + revert flow), santri foto upload (admin PNG success returns /api/media/{token}, wali 403, non-image 400, list contains foto_url), public media (200 no auth image/png, invalid token 404), rapor kirim-wa (wali own santri returns url_rapor + wa_terkirim=false, wali other 403), rapor broadcast (admin 200 with wa_enabled=false + wa_terkirim=0, wali/lembaga 403), berita broadcast_wa flag (true response has broadcast{wa_terkirim,total_wali}, false no broadcast), rapor PDF still valid after foto uploaded. Frontend Playwright: login-forgot testid visible on Login page, navigates to /reset-password; step-1 form (reset-email, reset-request-otp) submits and reveals step-2 (reset-otp-input, reset-password-new, reset-submit). Wali dashboard shows wali-rapor-20240001 + wali-rapor-wa-20240001 buttons; clicking WA button surfaces expected toast text (rapor/manual keywords). Admin Santri tab shows admin-broadcast-rapor header button and 6 santri-photo-{nis} row buttons. Admin Berita tab: opening 'Berita Baru' dialog reveals berita-broadcast-cb checkbox (toggles to state=checked). Backend URL public, EMERGENT_LLM_KEY-backed object storage working end-to-end, media tokens serving PNGs publicly.",
+  "backend_issues": {"critical": [], "minor": []},
+  "frontend_issues": {"ui_bugs": [], "integration_issues": [], "design_issues": []},
+  "test_report_links": ["/app/backend/tests/backend_test.py", "/app/test_reports/pytest/pytest_results.xml"],
+  "action_items": [],
+  "critical_code_review_comments": [
+    "server.py is now 1031 lines (>700 threshold) — strongly recommend splitting into routers (auth, santri, rapor, media, berita) before adding features 6+",
+    "forgot-password returns demo_otp even for admin/lembaga role, not just wali; intentional for Twilio-disabled mode but MUST be gated behind a DEBUG/env flag before production",
+    "password_reset_otps has no rate-limiting; a single email can spam OTP requests. Add cool-down (e.g. 60s) or max attempts before production",
+    "reset-password does not invalidate existing user sessions/JWTs after password change — consider bumping a token_version field",
+    "upload_santri_foto stores foto_url with a 365-day media token embedded in DB; if PUBLIC_BASE_URL ever changes, stored URLs will break. Consider storing only token and building URL at read time",
+    "public /api/media/{token} has no cache headers and no content-length; large PDFs will be buffered fully in memory. Fine for MVP",
+    "broadcast_rapor is synchronous and generates PDFs sequentially — will time out under load. Use BackgroundTasks or job queue",
+    "rapor broadcast has no de-duplication if admin clicks twice; consider idempotency key"
+  ],
+  "updated_files": ["/app/backend/tests/backend_test.py"],
+  "success_rate": {"backend": "100% (48/48)", "frontend": "100%"},
+  "test_credentials": "admin@pesantren.id/admin123, lembaga@pesantren.id/lembaga123, wali@pesantren.id/wali123",
+  "seed_data_creation": "New this iter: 1x1 PNG uploaded to 2 santri (foto_url stored in DB, media tokens created). Test berita TEST_Berita_BC and TEST_Berita_NoBC created and cleaned up per test. Password for admin reset temporarily to newadmin456 then reverted to admin123 (verified via login).",
+  "retest_needed": false,
+  "main_agent_can_self_test": true,
+  "context_for_next_testing_agent": "48 pytest tests reusable at /app/backend/tests/backend_test.py. Iter3 additions: password reset (2 endpoints), foto upload, /api/media/{token} public, /rapor/{id}/kirim-wa, /rapor/broadcast, berita broadcast_wa flag. Twilio env still empty; demo_otp only surfaces when wa_sent=false. Santri 20240001 and 20240002 now have foto_url populated in DB from testing. Public media URLs live at {BACKEND}/api/media/{token}. Wali dashboard defaults to first anak tab so wali-rapor-* selectors show 2 buttons (rapor + rapor-wa) per active tab. Admin Berita 'Berita Baru' opens a dialog exposing berita-broadcast-cb (Radix checkbox, use data-state='checked').",
+  "rca of the issue": "N/A — all iteration-3 features passed backend + frontend verification."
+}

@@ -359,3 +359,216 @@ def test_seed_berita_has_html_formatting():
     k = target["konten"]
     assert "<h3>" in k and "<ul>" in k and "<strong>" in k
 
+
+
+# ================== Iteration 3: Password Reset + Foto + Media + Rapor WA + Broadcast ==================
+import base64
+
+# 1x1 PNG (transparent)
+PNG_1X1 = base64.b64decode(
+    "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNkYAAAAAYAAjCB0C8AAAAASUVORK5CYII="
+)
+
+
+# ---------- Password Reset ----------
+def test_forgot_password_admin_returns_demo_otp():
+    r = requests.post(f"{API}/auth/forgot-password", json={"email": ADMIN[0]}, timeout=30)
+    assert r.status_code == 200, r.text
+    data = r.json()
+    assert "message" in data
+    assert data.get("otp_terkirim_via_wa") is False
+    assert "demo_otp" in data
+    assert len(data["demo_otp"]) == 6
+
+
+def test_forgot_password_unknown_email_no_leak():
+    r = requests.post(f"{API}/auth/forgot-password", json={"email": "notexist_xyz_zzz@nowhere.tld"}, timeout=30)
+    assert r.status_code == 200
+    data = r.json()
+    assert "message" in data
+    # must NOT return demo_otp for unknown emails
+    assert "demo_otp" not in data
+
+
+def test_reset_password_wrong_otp():
+    # Trigger otp first
+    requests.post(f"{API}/auth/forgot-password", json={"email": ADMIN[0]}, timeout=30)
+    r = requests.post(f"{API}/auth/reset-password", json={
+        "email": ADMIN[0], "otp": "000001", "password_baru": "newpass123"
+    }, timeout=30)
+    assert r.status_code == 400
+
+
+def test_reset_password_success_and_revert():
+    # Step 1: get OTP
+    r = requests.post(f"{API}/auth/forgot-password", json={"email": ADMIN[0]}, timeout=30).json()
+    otp = r["demo_otp"]
+    # Step 2: reset to new password
+    r2 = requests.post(f"{API}/auth/reset-password", json={
+        "email": ADMIN[0], "otp": otp, "password_baru": "newadmin456"
+    }, timeout=30)
+    assert r2.status_code == 200, r2.text
+    # Step 3: login with new
+    r3 = requests.post(f"{API}/auth/login", json={"email": ADMIN[0], "password": "newadmin456"}, timeout=30)
+    assert r3.status_code == 200
+    # Step 4: revert to original via reset
+    r4 = requests.post(f"{API}/auth/forgot-password", json={"email": ADMIN[0]}, timeout=30).json()
+    otp2 = r4["demo_otp"]
+    r5 = requests.post(f"{API}/auth/reset-password", json={
+        "email": ADMIN[0], "otp": otp2, "password_baru": ADMIN[1]
+    }, timeout=30)
+    assert r5.status_code == 200
+    # Step 5: verify original login works
+    r6 = requests.post(f"{API}/auth/login", json={"email": ADMIN[0], "password": ADMIN[1]}, timeout=30)
+    assert r6.status_code == 200
+
+
+# ---------- Santri Foto Upload ----------
+def _get_santri_id(token, idx=0):
+    r = requests.get(f"{API}/santri", headers={"Authorization": f"Bearer {token}"}, timeout=30).json()
+    return r[idx]["id"], r[idx].get("nis")
+
+
+def test_upload_santri_foto_admin_success(admin_token):
+    sid, _ = _get_santri_id(admin_token, 0)
+    files = {"file": ("t.png", PNG_1X1, "image/png")}
+    r = requests.post(f"{API}/santri/{sid}/foto",
+        headers={"Authorization": f"Bearer {admin_token}"},
+        files=files, timeout=30)
+    assert r.status_code == 200, r.text
+    data = r.json()
+    assert "foto_url" in data
+    assert "/api/media/" in data["foto_url"]
+    # Verify GET santri list contains foto_url
+    all_s = requests.get(f"{API}/santri", headers={"Authorization": f"Bearer {admin_token}"}, timeout=30).json()
+    match = next(s for s in all_s if s["id"] == sid)
+    assert match.get("foto_url") and "/api/media/" in match["foto_url"]
+
+
+def test_upload_santri_foto_wali_forbidden(admin_token, wali_token):
+    sid, _ = _get_santri_id(admin_token, 0)
+    files = {"file": ("t.png", PNG_1X1, "image/png")}
+    r = requests.post(f"{API}/santri/{sid}/foto",
+        headers={"Authorization": f"Bearer {wali_token}"},
+        files=files, timeout=30)
+    assert r.status_code == 403
+
+
+def test_upload_santri_foto_non_image_400(admin_token):
+    sid, _ = _get_santri_id(admin_token, 0)
+    files = {"file": ("t.txt", b"hello", "text/plain")}
+    r = requests.post(f"{API}/santri/{sid}/foto",
+        headers={"Authorization": f"Bearer {admin_token}"},
+        files=files, timeout=30)
+    assert r.status_code == 400
+
+
+# ---------- Public Media ----------
+def test_public_media_ok_no_auth(admin_token):
+    sid, _ = _get_santri_id(admin_token, 0)
+    files = {"file": ("t.png", PNG_1X1, "image/png")}
+    up = requests.post(f"{API}/santri/{sid}/foto",
+        headers={"Authorization": f"Bearer {admin_token}"},
+        files=files, timeout=30).json()
+    foto_url = up["foto_url"]
+    # No auth header
+    r = requests.get(foto_url, timeout=30)
+    assert r.status_code == 200
+    ct = r.headers.get("content-type", "")
+    assert ct.startswith("image/")
+    assert len(r.content) > 0
+
+
+def test_public_media_invalid_token_404():
+    r = requests.get(f"{API}/media/token-invalid-xyz", timeout=30)
+    assert r.status_code == 404
+
+
+# ---------- Rapor kirim-wa ----------
+def test_rapor_kirim_wa_wali_own_santri(wali_token):
+    me = requests.get(f"{API}/auth/me", headers={"Authorization": f"Bearer {wali_token}"}, timeout=30).json()
+    sid = me["linked_santri"][0]["id"]
+    r = requests.post(f"{API}/rapor/{sid}/kirim-wa",
+        headers={"Authorization": f"Bearer {wali_token}"}, timeout=60)
+    assert r.status_code == 200, r.text
+    data = r.json()
+    assert data.get("wa_terkirim") is False  # Twilio disabled
+    assert "url_rapor" in data
+    assert "/api/media/" in data["url_rapor"]
+
+
+def test_rapor_kirim_wa_wali_other_forbidden(wali_token, admin_token):
+    all_s = requests.get(f"{API}/santri", headers={"Authorization": f"Bearer {admin_token}"}, timeout=30).json()
+    me = requests.get(f"{API}/auth/me", headers={"Authorization": f"Bearer {wali_token}"}, timeout=30).json()
+    linked = {s["id"] for s in me["linked_santri"]}
+    other = next(s for s in all_s if s["id"] not in linked)
+    r = requests.post(f"{API}/rapor/{other['id']}/kirim-wa",
+        headers={"Authorization": f"Bearer {wali_token}"}, timeout=30)
+    assert r.status_code == 403
+
+
+def test_rapor_broadcast_admin(admin_token):
+    r = requests.post(f"{API}/rapor/broadcast",
+        headers={"Authorization": f"Bearer {admin_token}"}, timeout=120)
+    assert r.status_code == 200, r.text
+    data = r.json()
+    for k in ("message", "total_wali", "total_pesan", "wa_terkirim", "wa_enabled"):
+        assert k in data
+    assert data["wa_enabled"] is False
+    assert data["wa_terkirim"] == 0
+    assert isinstance(data["total_wali"], int)
+
+
+def test_rapor_broadcast_wali_forbidden(wali_token):
+    r = requests.post(f"{API}/rapor/broadcast",
+        headers={"Authorization": f"Bearer {wali_token}"}, timeout=30)
+    assert r.status_code == 403
+
+
+def test_rapor_broadcast_lembaga_forbidden(lembaga_token):
+    r = requests.post(f"{API}/rapor/broadcast",
+        headers={"Authorization": f"Bearer {lembaga_token}"}, timeout=30)
+    assert r.status_code == 403
+
+
+# ---------- Berita Broadcast ----------
+def test_berita_create_with_broadcast_wa_true(admin_token):
+    r = requests.post(f"{API}/berita",
+        headers={"Authorization": f"Bearer {admin_token}"},
+        json={"judul": "TEST_Berita_BC", "ringkasan": "r", "konten": "k", "broadcast_wa": True},
+        timeout=30)
+    assert r.status_code == 200, r.text
+    data = r.json()
+    assert "broadcast" in data
+    assert "wa_terkirim" in data["broadcast"]
+    assert "total_wali" in data["broadcast"]
+    # cleanup
+    requests.delete(f"{API}/berita/{data['id']}", headers={"Authorization": f"Bearer {admin_token}"}, timeout=30)
+
+
+def test_berita_create_without_broadcast(admin_token):
+    r = requests.post(f"{API}/berita",
+        headers={"Authorization": f"Bearer {admin_token}"},
+        json={"judul": "TEST_Berita_NoBC", "ringkasan": "r", "konten": "k", "broadcast_wa": False},
+        timeout=30)
+    assert r.status_code == 200
+    data = r.json()
+    # broadcast key may exist with 0 or not — either is acceptable per spec
+    if "broadcast" in data:
+        assert data["broadcast"]["wa_terkirim"] == 0
+    requests.delete(f"{API}/berita/{data['id']}", headers={"Authorization": f"Bearer {admin_token}"}, timeout=30)
+
+
+# ---------- Rapor PDF has photo (still valid PDF) ----------
+def test_rapor_pdf_still_valid_after_foto(wali_token, admin_token):
+    me = requests.get(f"{API}/auth/me", headers={"Authorization": f"Bearer {wali_token}"}, timeout=30).json()
+    sid = me["linked_santri"][0]["id"]
+    # ensure foto exists (already uploaded in earlier test; upload again just in case)
+    files = {"file": ("t.png", PNG_1X1, "image/png")}
+    requests.post(f"{API}/santri/{sid}/foto",
+        headers={"Authorization": f"Bearer {admin_token}"},
+        files=files, timeout=30)
+    r = requests.get(f"{API}/rapor/{sid}", headers={"Authorization": f"Bearer {wali_token}"}, timeout=60)
+    assert r.status_code == 200
+    assert r.content[:4] == b"%PDF"
+    assert len(r.content) > 1024

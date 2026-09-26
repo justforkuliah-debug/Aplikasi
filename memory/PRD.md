@@ -39,6 +39,14 @@ Website Sekolah/Pesantren dinamis. Frontend React (Bahasa Indonesia, nuansa Isla
 - ✅ Seed berita di-upsert dengan konten HTML kaya (h3 + ul + strong)
 - ✅ 31/31 backend tests pass (+8 baru)
 
+### Iterasi 3 (26 Sep 2026)
+- ✅ Emergent Object Storage integrasi (`EMERGENT_LLM_KEY`) — helper `init_storage/put_object/get_object`, endpoint publik `/api/media/{token}` dengan expiry
+- ✅ Upload Foto Santri (admin) via `/api/santri/{id}/foto` — tampil di Wali dashboard Avatar dan disematkan di Rapor PDF
+- ✅ Password Reset flow: `/api/auth/forgot-password` (OTP via WA/fallback) + `/api/auth/reset-password` + halaman `/reset-password` (2 langkah)
+- ✅ Rapor kirim ke WA: Wali `/api/rapor/{id}/kirim-wa` + Admin broadcast `/api/rapor/broadcast` (upload PDF ke storage + Twilio media_url)
+- ✅ Berita broadcast: checkbox opsional per berita saat admin publish, kirim WA ke seluruh wali
+- ✅ 48/48 backend tests pass (+17 baru); frontend full flow lulus
+
 ## Backlog (P1/P2)
 - P1: Isi env `TWILIO_ACCOUNT_SID`, `TWILIO_AUTH_TOKEN`, `TWILIO_WHATSAPP_NUMBER` untuk aktifkan pengiriman WA nyata (kode sudah siap, hanya perlu credential).
 - P1: Password reset flow, rate limiting login/register.
