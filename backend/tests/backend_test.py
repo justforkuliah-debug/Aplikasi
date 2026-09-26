@@ -572,3 +572,178 @@ def test_rapor_pdf_still_valid_after_foto(wali_token, admin_token):
     assert r.status_code == 200
     assert r.content[:4] == b"%PDF"
     assert len(r.content) > 1024
+
+
+# ================== Iteration 4: Statistik + Absensi + Kegiatan ==================
+from datetime import date, timedelta
+
+
+# ---------- Stats nilai per mapel ----------
+def test_stats_nilai_per_mapel_admin(admin_token):
+    r = requests.get(f"{API}/stats/nilai-per-mapel", headers={"Authorization": f"Bearer {admin_token}"}, timeout=30)
+    assert r.status_code == 200, r.text
+    data = r.json()
+    assert isinstance(data, list) and len(data) >= 1
+    row = data[0]
+    for k in ("mata_pelajaran", "rata_rata", "jumlah", "min", "max"):
+        assert k in row
+
+
+def test_stats_nilai_per_mapel_lembaga_scoped(lembaga_token, admin_token):
+    r_l = requests.get(f"{API}/stats/nilai-per-mapel", headers={"Authorization": f"Bearer {lembaga_token}"}, timeout=30)
+    assert r_l.status_code == 200
+    lembaga_data = r_l.json()
+    r_a = requests.get(f"{API}/stats/nilai-per-mapel", headers={"Authorization": f"Bearer {admin_token}"}, timeout=30)
+    admin_data = r_a.json()
+    # lembaga scope must be <= admin scope in total records
+    lembaga_total = sum(x["jumlah"] for x in lembaga_data)
+    admin_total = sum(x["jumlah"] for x in admin_data)
+    assert lembaga_total <= admin_total
+
+
+def test_stats_nilai_per_mapel_wali_403(wali_token):
+    r = requests.get(f"{API}/stats/nilai-per-mapel", headers={"Authorization": f"Bearer {wali_token}"}, timeout=30)
+    assert r.status_code == 403
+
+
+# ---------- Absensi ----------
+def _wali_linked_santri_ids(wali_token):
+    me = requests.get(f"{API}/auth/me", headers={"Authorization": f"Bearer {wali_token}"}, timeout=30).json()
+    return [s["id"] for s in me["linked_santri"]]
+
+
+def test_absensi_batch_lembaga_valid(lembaga_token):
+    santri = requests.get(f"{API}/santri", headers={"Authorization": f"Bearer {lembaga_token}"}, timeout=30).json()
+    assert len(santri) >= 2
+    payload = {
+        "tanggal": "2025-01-15", "semester": "Ganjil 2024/2025",
+        "rows": [
+            {"santri_id": santri[0]["id"], "status": "hadir", "catatan": "TEST"},
+            {"santri_id": santri[1]["id"], "status": "izin", "catatan": "TEST"},
+        ]
+    }
+    r = requests.post(f"{API}/absensi/batch", headers={"Authorization": f"Bearer {lembaga_token}"}, json=payload, timeout=30)
+    assert r.status_code == 200, r.text
+    data = r.json()
+    assert data["diproses"] == 2
+    assert data["dilewati"] == 0
+
+
+def test_absensi_batch_lembaga_isolation(lembaga_token, admin_token):
+    # Create santri in another lembaga? Fallback: find santri not in lembaga scope
+    all_s = requests.get(f"{API}/santri", headers={"Authorization": f"Bearer {admin_token}"}, timeout=30).json()
+    lem_s = requests.get(f"{API}/santri", headers={"Authorization": f"Bearer {lembaga_token}"}, timeout=30).json()
+    lem_ids = {s["id"] for s in lem_s}
+    other = next((s for s in all_s if s["id"] not in lem_ids), None)
+    if not other:
+        pytest.skip("No santri from other lembaga to test isolation")
+    payload = {
+        "tanggal": "2025-01-16", "semester": "Ganjil 2024/2025",
+        "rows": [{"santri_id": other["id"], "status": "hadir"}]
+    }
+    r = requests.post(f"{API}/absensi/batch", headers={"Authorization": f"Bearer {lembaga_token}"}, json=payload, timeout=30)
+    assert r.status_code == 200
+    assert r.json()["dilewati"] >= 1
+
+
+def test_absensi_batch_wali_403(wali_token):
+    payload = {"tanggal": "2025-01-15", "semester": "x", "rows": [{"santri_id": "any", "status": "hadir"}]}
+    r = requests.post(f"{API}/absensi/batch", headers={"Authorization": f"Bearer {wali_token}"}, json=payload, timeout=30)
+    assert r.status_code == 403
+
+
+def test_absensi_santri_wali_own(wali_token, lembaga_token):
+    linked = _wali_linked_santri_ids(wali_token)
+    # ensure some absensi seeded via lembaga
+    payload = {
+        "tanggal": "2025-01-17", "semester": "Ganjil 2024/2025",
+        "rows": [{"santri_id": linked[0], "status": "hadir"}]
+    }
+    requests.post(f"{API}/absensi/batch", headers={"Authorization": f"Bearer {lembaga_token}"}, json=payload, timeout=30)
+    r = requests.get(f"{API}/absensi/santri/{linked[0]}", headers={"Authorization": f"Bearer {wali_token}"}, timeout=30)
+    assert r.status_code == 200
+    data = r.json()
+    assert "records" in data and "summary" in data
+    # summary must contain HISA keys per semester
+    for sem, s in data["summary"].items():
+        for k in ("hadir", "izin", "sakit", "alpa", "total"):
+            assert k in s
+
+
+def test_absensi_santri_wali_forbidden(wali_token, admin_token):
+    linked = set(_wali_linked_santri_ids(wali_token))
+    all_s = requests.get(f"{API}/santri", headers={"Authorization": f"Bearer {admin_token}"}, timeout=30).json()
+    other = next((s for s in all_s if s["id"] not in linked), None)
+    assert other
+    r = requests.get(f"{API}/absensi/santri/{other['id']}", headers={"Authorization": f"Bearer {wali_token}"}, timeout=30)
+    assert r.status_code == 403
+
+
+def test_absensi_by_date_lembaga(lembaga_token):
+    r = requests.get(f"{API}/absensi/lembaga/tanggal/2025-01-15", headers={"Authorization": f"Bearer {lembaga_token}"}, timeout=30)
+    assert r.status_code == 200
+    data = r.json()
+    assert isinstance(data, list)
+
+
+# ---------- Kegiatan ----------
+def test_kegiatan_public_list_sorted():
+    r = requests.get(f"{API}/kegiatan", timeout=30)
+    assert r.status_code == 200
+    data = r.json()
+    assert isinstance(data, list) and len(data) >= 4
+    tms = [x["tanggal_mulai"] for x in data]
+    assert tms == sorted(tms)
+
+
+def test_kegiatan_create_admin(admin_token):
+    payload = {"judul": "TEST_Kegiatan", "kategori": "rapat", "tanggal_mulai": "2030-01-01"}
+    r = requests.post(f"{API}/kegiatan", headers={"Authorization": f"Bearer {admin_token}"}, json=payload, timeout=30)
+    assert r.status_code == 200
+    data = r.json()
+    assert "id" in data
+    kid = data["id"]
+    # verify present
+    all_k = requests.get(f"{API}/kegiatan", timeout=30).json()
+    assert any(k["id"] == kid for k in all_k)
+    # DELETE
+    rd = requests.delete(f"{API}/kegiatan/{kid}", headers={"Authorization": f"Bearer {admin_token}"}, timeout=30)
+    assert rd.status_code == 200
+    all_k2 = requests.get(f"{API}/kegiatan", timeout=30).json()
+    assert not any(k["id"] == kid for k in all_k2)
+
+
+def test_kegiatan_create_forbidden_lembaga(lembaga_token):
+    r = requests.post(f"{API}/kegiatan", headers={"Authorization": f"Bearer {lembaga_token}"},
+                      json={"judul": "x", "kategori": "rapat", "tanggal_mulai": "2030-01-01"}, timeout=30)
+    assert r.status_code == 403
+
+
+def test_kegiatan_create_forbidden_wali(wali_token):
+    r = requests.post(f"{API}/kegiatan", headers={"Authorization": f"Bearer {wali_token}"},
+                      json={"judul": "x", "kategori": "rapat", "tanggal_mulai": "2030-01-01"}, timeout=30)
+    assert r.status_code == 403
+
+
+def test_kegiatan_upcoming_only():
+    r = requests.get(f"{API}/kegiatan?upcoming_only=true", timeout=30)
+    assert r.status_code == 200
+    today = date.today().isoformat()
+    for k in r.json():
+        assert k["tanggal_mulai"] >= today
+
+
+# ---------- Rapor PDF with Rekap Kehadiran ----------
+def test_rapor_pdf_contains_absensi_rekap(wali_token, lembaga_token):
+    linked = _wali_linked_santri_ids(wali_token)
+    sid = linked[0]
+    # seed at least 1 absensi record
+    payload = {
+        "tanggal": "2025-01-20", "semester": "Ganjil 2024/2025",
+        "rows": [{"santri_id": sid, "status": "hadir"}]
+    }
+    requests.post(f"{API}/absensi/batch", headers={"Authorization": f"Bearer {lembaga_token}"}, json=payload, timeout=30)
+    r = requests.get(f"{API}/rapor/{sid}", headers={"Authorization": f"Bearer {wali_token}"}, timeout=60)
+    assert r.status_code == 200
+    assert r.content[:4] == b"%PDF"
+    assert len(r.content) > 1024

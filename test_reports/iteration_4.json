@@ -1,0 +1,32 @@
+{
+  "summary": "Iteration 4 (Statistik Kelas + Absensi Santri + Kalender Kegiatan) tested end-to-end. Backend: extended /app/backend/tests/backend_test.py with 15 new tests (stats/nilai-per-mapel role scoping, absensi batch/query/isolation, kegiatan CRUD + upcoming_only + role restrictions, rapor PDF with absensi). 62 passed, 1 skipped (isolation test - no santri from another lembaga in seed). All 48 previous tests still green (no regression). Frontend: verified /kalender public page (4 seed events), nav-kalender link, Lembaga Statistik tab (Recharts chart renders), Lembaga Absensi tab (7 santri rows, Simpan produces 'Absensi tersimpan · 7 baris' toast), Admin Statistik tab (chart renders), Admin Kegiatan tab (list + Add dialog + create success), Wali dashboard 'Kegiatan Mendatang' widget (3 upcoming cards), Wali 'Rekap Kehadiran' card (H/I/S/A per semester visible after absensi saved).",
+  "backend_issues": {"critical": [], "minor": []},
+  "frontend_issues": {
+    "ui_bugs": [],
+    "integration_issues": [],
+    "design_issues": [
+      {"screen": "Lembaga/Admin Statistik tab", "issues": ["Recharts ResponsiveContainer emits width(-1)/height(-1) warning on initial mount before container measures. Chart still renders correctly after settling; consider giving parent an explicit min-height to silence warning."]}
+    ]
+  },
+  "test_report_links": [
+    "/app/backend/tests/backend_test.py",
+    "/app/test_reports/pytest/iter4.xml"
+  ],
+  "action_items": [
+    "(Optional) Add min-height to statistik-chart container (or wait until data loaded) to eliminate Recharts width/height -1 console warnings.",
+    "(Optional) Seed a santri belonging to a second lembaga so the absensi cross-lembaga isolation test does not skip."
+  ],
+  "critical_code_review_comments": [
+    "server.py is now 1207 lines; consider splitting routers (absensi, kegiatan, stats, rapor, media) into modules for maintainability.",
+    "Absensi upsert key is (santri_id, tanggal). Good, but no unique index enforced in code — recommend db.absensi.create_index([('santri_id',1),('tanggal',1)], unique=True) on startup.",
+    "list_kegiatan uses date().isoformat() for upcoming_only comparison against stored 'tanggal_mulai' strings — works because format is YYYY-MM-DD (lexicographic == chronological); OK but add a comment.",
+    "AbsensiBatchIn does not validate tanggal format (YYYY-MM-DD). Consider Pydantic validator to prevent bad dates entering DB."
+  ],
+  "updated_files": ["/app/backend/tests/backend_test.py"],
+  "success_rate": {"backend": "100% (62/62 executed, 1 skipped)", "frontend": "100% (all iter4 flows verified)"},
+  "test_credentials": "admin@pesantren.id/admin123, lembaga@pesantren.id/lembaga123, wali@pesantren.id/wali123 (from /app/memory/test_credentials.md)",
+  "seed_data_creation": "Absensi rows for 2025-01-15/16/17/20 created via lembaga during tests. TEST_UI_Kegiatan created by UI test and cleaned up afterwards.",
+  "retest_needed": false,
+  "main_agent_can_self_test": true,
+  "context_for_next_testing_agent": "backend_test.py now has 63 tests covering iter1-4. Absensi collection has rows dated 2025-01-15..20 for linked santri; safe to leave. Recharts warnings on stat charts are cosmetic only. To exercise cross-lembaga absensi isolation, seed a santri under a different lembaga_id."
+}

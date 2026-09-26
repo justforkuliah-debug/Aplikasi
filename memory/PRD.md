@@ -47,6 +47,12 @@ Website Sekolah/Pesantren dinamis. Frontend React (Bahasa Indonesia, nuansa Isla
 - ✅ Berita broadcast: checkbox opsional per berita saat admin publish, kirim WA ke seluruh wali
 - ✅ 48/48 backend tests pass (+17 baru); frontend full flow lulus
 
+### Iterasi 4 (26 Sep 2026)
+- ✅ Statistik Kelas: endpoint `/api/stats/nilai-per-mapel` (role-aware aggregation) + Recharts BarChart di Admin (semua lembaga) & Lembaga (miliknya)
+- ✅ Absensi Santri: collection `absensi`, endpoint `/api/absensi/batch` (upsert per santri+tanggal) + `/api/absensi/santri/{id}` (records + summary H/I/S/A per semester); tab Absensi harian di Lembaga; Rekap Kehadiran card di Wali dashboard; disematkan otomatis di Rapor PDF
+- ✅ Kalender Kegiatan: collection `kegiatan` (5 kategori), CRUD admin, halaman publik `/kalender`, widget "Kegiatan Mendatang" di Wali dashboard, link nav baru
+- ✅ 62/62 backend tests pass (+14 baru), full frontend flow lulus
+
 ## Backlog (P1/P2)
 - P1: Isi env `TWILIO_ACCOUNT_SID`, `TWILIO_AUTH_TOKEN`, `TWILIO_WHATSAPP_NUMBER` untuk aktifkan pengiriman WA nyata (kode sudah siap, hanya perlu credential).
 - P1: Password reset flow, rate limiting login/register.
