@@ -1,16 +1,20 @@
-import { useEffect, useState, useRef } from "react";
+import { useEffect, useState, useRef, useMemo } from "react";
 import { api, API_BASE, formatErr } from "@/lib/api";
 import { Card, CardContent } from "@/components/ui/card";
 import { Tabs, TabsList, TabsTrigger, TabsContent } from "@/components/ui/tabs";
 import { Button } from "@/components/ui/button";
+import { Input } from "@/components/ui/input";
+import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Table, TableHeader, TableBody, TableRow, TableHead, TableCell } from "@/components/ui/table";
 import { Badge } from "@/components/ui/badge";
 import { toast } from "sonner";
-import { Download, Upload, Users, FileSpreadsheet } from "lucide-react";
+import { Download, Upload, Users, FileSpreadsheet, Search } from "lucide-react";
 
 export default function LembagaDashboard() {
   const [stats, setStats] = useState({});
   const [santri, setSantri] = useState([]);
+  const [q, setQ] = useState("");
+  const [kelas, setKelas] = useState("all");
   const fileRef = useRef();
 
   const load = () => Promise.all([
@@ -18,6 +22,16 @@ export default function LembagaDashboard() {
     api.get("/santri").then(r => setSantri(r.data)),
   ]);
   useEffect(() => { load(); }, []);
+
+  const kelasOptions = useMemo(() => Array.from(new Set(santri.map(s => s.kelas).filter(Boolean))), [santri]);
+  const filtered = useMemo(() => {
+    const term = q.trim().toLowerCase();
+    return santri.filter((s) => {
+      if (kelas !== "all" && s.kelas !== kelas) return false;
+      if (!term) return true;
+      return [s.nis, s.nama, s.kode_unik].join(" ").toLowerCase().includes(term);
+    });
+  }, [santri, q, kelas]);
 
   const downloadTemplate = () => {
     const token = localStorage.getItem("token");
@@ -80,14 +94,28 @@ export default function LembagaDashboard() {
         <TabsContent value="santri">
           <Card className="rounded-2xl">
             <CardContent className="p-6">
-              <h3 className="font-display text-xl font-semibold text-slate-900 mb-5">Daftar Santri Lembaga Anda</h3>
+              <h3 className="font-display text-xl font-semibold text-slate-900 mb-4">Daftar Santri Lembaga Anda</h3>
+              <div className="flex gap-3 mb-4 flex-wrap">
+                <div className="relative flex-1 min-w-[220px]">
+                  <Search className="w-4 h-4 absolute left-3 top-1/2 -translate-y-1/2 text-slate-400" />
+                  <Input data-testid="lembaga-santri-search" placeholder="Cari NIS, nama, atau kode unik..." value={q} onChange={(e) => setQ(e.target.value)} className="pl-9" />
+                </div>
+                <Select value={kelas} onValueChange={setKelas}>
+                  <SelectTrigger data-testid="lembaga-santri-filter-kelas" className="w-[180px]"><SelectValue placeholder="Semua Kelas"/></SelectTrigger>
+                  <SelectContent>
+                    <SelectItem value="all">Semua Kelas</SelectItem>
+                    {kelasOptions.map((k) => <SelectItem key={k} value={k}>{k}</SelectItem>)}
+                  </SelectContent>
+                </Select>
+                <div className="text-xs text-slate-500 self-center">Menampilkan {filtered.length} dari {santri.length}</div>
+              </div>
               <Table>
                 <TableHeader><TableRow>
                   <TableHead>NIS</TableHead><TableHead>Nama</TableHead>
                   <TableHead>Kelas</TableHead><TableHead>JK</TableHead>
                 </TableRow></TableHeader>
                 <TableBody>
-                  {santri.map((s) => (
+                  {filtered.map((s) => (
                     <TableRow key={s.id}>
                       <TableCell className="font-mono text-sm">{s.nis}</TableCell>
                       <TableCell className="font-medium">{s.nama}</TableCell>
@@ -95,7 +123,7 @@ export default function LembagaDashboard() {
                       <TableCell><Badge variant="outline">{s.jenis_kelamin}</Badge></TableCell>
                     </TableRow>
                   ))}
-                  {santri.length === 0 && <TableRow><TableCell colSpan={4} className="text-center text-slate-500 py-8">Belum ada santri terdaftar di lembaga Anda</TableCell></TableRow>}
+                  {filtered.length === 0 && <TableRow><TableCell colSpan={4} className="text-center text-slate-500 py-8">Tidak ada santri yang cocok</TableCell></TableRow>}
                 </TableBody>
               </Table>
             </CardContent>

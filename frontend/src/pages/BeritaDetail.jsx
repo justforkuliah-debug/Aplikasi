@@ -22,7 +22,7 @@ export default function BeritaDetail() {
         <h1 className="font-display text-3xl md:text-5xl font-bold text-slate-900 leading-tight">{b.judul}</h1>
         {b.gambar_url && <img src={b.gambar_url} alt={b.judul} className="w-full aspect-[16/9] object-cover rounded-2xl mt-8" />}
         <p className="mt-8 text-lg text-slate-700 leading-relaxed font-medium">{b.ringkasan}</p>
-        <div className="mt-6 text-slate-600 leading-relaxed whitespace-pre-line">{b.konten}</div>
+        <div className="mt-6 prose prose-slate max-w-none prose-headings:font-display prose-a:text-emerald-700" dangerouslySetInnerHTML={{ __html: b.konten }} />
       </article>
     </PublicLayout>
   );

@@ -20,6 +20,17 @@ from starlette.middleware.cors import CORSMiddleware
 from motor.motor_asyncio import AsyncIOMotorClient
 from pydantic import BaseModel, Field, EmailStr, ConfigDict
 
+# Twilio + PDF (optional / graceful)
+try:
+    from twilio.rest import Client as TwilioClient
+except Exception:
+    TwilioClient = None
+from reportlab.lib import colors
+from reportlab.lib.pagesizes import A4
+from reportlab.lib.styles import getSampleStyleSheet, ParagraphStyle
+from reportlab.lib.units import cm
+from reportlab.platypus import SimpleDocTemplate, Paragraph, Spacer, Table, TableStyle
+
 # ---------- DB ----------
 mongo_url = os.environ['MONGO_URL']
 client = AsyncIOMotorClient(mongo_url)
@@ -37,6 +48,42 @@ JWT_ALG = "HS256"
 ACCESS_TTL_MIN = 60 * 24  # 1 day token for simplicity in MVP
 
 Role = Literal["admin", "lembaga", "wali"]
+
+# ---------- Twilio WhatsApp ----------
+TWILIO_SID = os.environ.get("TWILIO_ACCOUNT_SID", "").strip()
+TWILIO_TOKEN = os.environ.get("TWILIO_AUTH_TOKEN", "").strip()
+TWILIO_WA_FROM = os.environ.get("TWILIO_WHATSAPP_NUMBER", "").strip()
+TWILIO_ENABLED = bool(TWILIO_SID and TWILIO_TOKEN and TWILIO_WA_FROM and TwilioClient)
+_tw_client = TwilioClient(TWILIO_SID, TWILIO_TOKEN) if TWILIO_ENABLED else None
+
+def _normalize_id_number(no_hp: str) -> str:
+    """Convert Indonesian phone (08..., 62..., +62...) to E.164 (+62...)."""
+    if not no_hp:
+        return ""
+    n = "".join(ch for ch in no_hp if ch.isdigit() or ch == "+")
+    if n.startswith("+"):
+        return n
+    if n.startswith("0"):
+        return "+62" + n[1:]
+    if n.startswith("62"):
+        return "+" + n
+    return "+" + n
+
+def send_whatsapp(to_number: str, body: str) -> dict:
+    """Send WA via Twilio. Returns dict with `sent` bool and message/error info."""
+    to = _normalize_id_number(to_number)
+    if not TWILIO_ENABLED or not to:
+        return {"sent": False, "reason": "twilio_not_configured", "to": to}
+    try:
+        msg = _tw_client.messages.create(
+            from_=f"whatsapp:{TWILIO_WA_FROM}",
+            to=f"whatsapp:{to}",
+            body=body,
+        )
+        return {"sent": True, "sid": msg.sid, "to": to}
+    except Exception as e:
+        logger.warning(f"Twilio WA gagal: {e}")
+        return {"sent": False, "reason": str(e), "to": to}
 
 # ---------- Helpers ----------
 def now_utc() -> datetime:
@@ -159,11 +206,15 @@ async def register(body: RegisterIn):
         "created_at": now_utc().isoformat(),
     })
     logger.info(f"[OTP] {email} -> {otp}")
-    return {
+    wa_res = send_whatsapp(body.no_hp, f"Assalamu'alaikum {body.nama},\n\nKode OTP Portal Pesantren Al-Hikmah Anda: *{otp}*\nBerlaku 10 menit.\n\nJangan bagikan kode ini kepada siapapun.")
+    resp = {
         "message": "Registrasi berhasil. Silakan verifikasi OTP.",
         "email": email,
-        "demo_otp": otp,  # MOCKED OTP for demo mode
+        "otp_terkirim_via_wa": wa_res["sent"],
     }
+    if not wa_res["sent"]:
+        resp["demo_otp"] = otp  # MOCKED fallback when Twilio not configured
+    return resp
 
 @api.post("/auth/verify-otp")
 async def verify_otp(body: VerifyOtpIn):
@@ -196,7 +247,11 @@ async def resend_otp(body: dict):
         "created_at": now_utc().isoformat(),
     })
     logger.info(f"[OTP-RESEND] {email} -> {otp}")
-    return {"message": "OTP dikirim ulang", "demo_otp": otp}
+    wa_res = send_whatsapp(user.get("no_hp", ""), f"Kode OTP Portal Pesantren Al-Hikmah: *{otp}* (berlaku 10 menit)")
+    resp = {"message": "OTP dikirim ulang", "otp_terkirim_via_wa": wa_res["sent"]}
+    if not wa_res["sent"]:
+        resp["demo_otp"] = otp
+    return resp
 
 @api.post("/auth/login")
 async def login(body: LoginIn):
@@ -214,7 +269,11 @@ async def login(body: LoginIn):
             "created_at": now_utc().isoformat(),
         })
         logger.info(f"[OTP-LOGIN] {email} -> {otp}")
-        return {"requires_otp": True, "email": email, "demo_otp": otp}
+        wa_res = send_whatsapp(user.get("no_hp", ""), f"Kode OTP masuk Portal Pesantren: *{otp}*")
+        resp = {"requires_otp": True, "email": email, "otp_terkirim_via_wa": wa_res["sent"]}
+        if not wa_res["sent"]:
+            resp["demo_otp"] = otp
+        return resp
     token = create_token(user["id"], user["role"], user["email"])
     return {"message": "Login berhasil", "token": token, "user": clean(user)}
 
@@ -383,7 +442,23 @@ async def upload_nilai(file: UploadFile = File(...), user: dict = Depends(requir
             {"$set": nilai}, upsert=True,
         )
         inserted += 1
-    return {"message": "Upload nilai selesai", "diproses": inserted, "ditolak_lembaga_lain": skipped_other_lembaga, "errors": errors}
+
+    # Notifikasi WA ke wali (async best-effort)
+    santri_ids_updated = list({str(r.get("nis", "")).strip() for _, r in df.iterrows()})
+    notif_sent = 0
+    if santri_ids_updated:
+        santri_docs = await db.santri.find({"nis": {"$in": santri_ids_updated}, "lembaga_id": user["lembaga_id"]}, {"_id": 0}).to_list(500)
+        santri_id_list = [s["id"] for s in santri_docs]
+        walis = await db.users.find({"role": "wali", "linked_santri_ids": {"$in": santri_id_list}}, {"_id": 0}).to_list(500)
+        for wali in walis:
+            anak_names = [s["nama"] for s in santri_docs if s["id"] in wali.get("linked_santri_ids", [])]
+            if not anak_names:
+                continue
+            msg = f"Assalamu'alaikum {wali['nama']},\n\nNilai baru telah dirilis untuk: {', '.join(anak_names)}.\nSilakan cek Portal Pesantren Al-Hikmah untuk detail.\n\nBarakallah."
+            r = send_whatsapp(wali.get("no_hp", ""), msg)
+            if r["sent"]:
+                notif_sent += 1
+    return {"message": "Upload nilai selesai", "diproses": inserted, "ditolak_lembaga_lain": skipped_other_lembaga, "errors": errors, "notifikasi_wa_terkirim": notif_sent}
 
 @api.get("/nilai/santri/{santri_id}")
 async def get_nilai_santri(santri_id: str, user: dict = Depends(get_current_user)):
@@ -399,6 +474,86 @@ async def get_nilai_santri(santri_id: str, user: dict = Depends(get_current_user
     nilai = await db.nilai.find({"santri_id": santri_id}, {"_id": 0}).to_list(1000)
     santri = await db.santri.find_one({"id": santri_id}, {"_id": 0})
     return {"santri": santri, "nilai": nilai}
+
+@api.get("/rapor/{santri_id}")
+async def rapor_pdf(santri_id: str, user: dict = Depends(get_current_user)):
+    # same access rules as get_nilai_santri
+    if user["role"] == "wali" and santri_id not in user.get("linked_santri_ids", []):
+        raise HTTPException(403, "Anda tidak memiliki akses ke rapor ini")
+    if user["role"] == "lembaga":
+        s = await db.santri.find_one({"id": santri_id})
+        if not s or s.get("lembaga_id") != user.get("lembaga_id"):
+            raise HTTPException(403, "Santri bukan milik lembaga Anda")
+    santri = await db.santri.find_one({"id": santri_id}, {"_id": 0})
+    if not santri:
+        raise HTTPException(404, "Santri tidak ditemukan")
+    nilai = await db.nilai.find({"santri_id": santri_id}, {"_id": 0}).sort("mata_pelajaran", 1).to_list(500)
+
+    buf = io.BytesIO()
+    doc = SimpleDocTemplate(buf, pagesize=A4, topMargin=1.5*cm, bottomMargin=1.5*cm)
+    styles = getSampleStyleSheet()
+    title_style = ParagraphStyle('t', parent=styles['Title'], textColor=colors.HexColor('#065F46'), fontSize=20, spaceAfter=6)
+    sub_style = ParagraphStyle('s', parent=styles['Normal'], textColor=colors.HexColor('#64748B'), fontSize=10, spaceAfter=12)
+    label_style = ParagraphStyle('l', parent=styles['Normal'], fontSize=9, textColor=colors.HexColor('#64748B'))
+    story = []
+    story.append(Paragraph("PONDOK PESANTREN AL-HIKMAH", title_style))
+    story.append(Paragraph("Rapor Nilai Semester · Portal Pesantren Al-Hikmah", sub_style))
+
+    info = [
+        ["Nama Santri", santri.get("nama", "-"), "NIS", santri.get("nis", "-")],
+        ["Kode Unik", santri.get("kode_unik", "-"), "Kelas", f"{santri.get('jenjang','')} · {santri.get('kelas','')}"],
+        ["Lembaga", santri.get("lembaga_nama", "-"), "Jenis Kelamin", santri.get("jenis_kelamin", "-")],
+    ]
+    info_t = Table(info, colWidths=[3.5*cm, 6*cm, 3.5*cm, 4*cm])
+    info_t.setStyle(TableStyle([
+        ('BACKGROUND', (0,0), (0,-1), colors.HexColor('#F1F5F9')),
+        ('BACKGROUND', (2,0), (2,-1), colors.HexColor('#F1F5F9')),
+        ('TEXTCOLOR', (0,0), (0,-1), colors.HexColor('#475569')),
+        ('TEXTCOLOR', (2,0), (2,-1), colors.HexColor('#475569')),
+        ('FONTSIZE', (0,0), (-1,-1), 9),
+        ('BOTTOMPADDING', (0,0), (-1,-1), 6), ('TOPPADDING', (0,0), (-1,-1), 6),
+        ('GRID', (0,0), (-1,-1), 0.25, colors.HexColor('#E2E8F0')),
+    ]))
+    story.append(info_t)
+    story.append(Spacer(1, 0.6*cm))
+
+    if not nilai:
+        story.append(Paragraph("Belum ada nilai dirilis untuk santri ini.", styles['Normal']))
+    else:
+        semesters = sorted({n.get("semester", "") for n in nilai})
+        for sem in semesters:
+            story.append(Paragraph(f"Semester: <b>{sem}</b>", styles['Heading4']))
+            rows_sem = [n for n in nilai if n.get("semester") == sem]
+            data = [["Mata Pelajaran", "Tugas", "UTS", "UAS", "Akhir", "Predikat"]]
+            total = 0
+            for n in rows_sem:
+                akhir = float(n.get("nilai_akhir", 0))
+                total += akhir
+                predikat = "A" if akhir >= 85 else "B" if akhir >= 75 else "C" if akhir >= 65 else "D"
+                data.append([n.get("mata_pelajaran", "-"), f"{n.get('nilai_tugas',0):g}", f"{n.get('nilai_uts',0):g}", f"{n.get('nilai_uas',0):g}", f"{akhir:g}", predikat])
+            avg = total / len(rows_sem) if rows_sem else 0
+            data.append(["Rata-rata", "", "", "", f"{avg:.2f}", ""])
+            t = Table(data, colWidths=[5*cm, 2*cm, 2*cm, 2*cm, 2*cm, 2*cm])
+            t.setStyle(TableStyle([
+                ('BACKGROUND', (0,0), (-1,0), colors.HexColor('#065F46')),
+                ('TEXTCOLOR', (0,0), (-1,0), colors.white),
+                ('FONTNAME', (0,0), (-1,0), 'Helvetica-Bold'),
+                ('BACKGROUND', (0,-1), (-1,-1), colors.HexColor('#D1FAE5')),
+                ('FONTNAME', (0,-1), (-1,-1), 'Helvetica-Bold'),
+                ('FONTSIZE', (0,0), (-1,-1), 9),
+                ('ALIGN', (1,0), (-1,-1), 'CENTER'),
+                ('GRID', (0,0), (-1,-1), 0.25, colors.HexColor('#CBD5E1')),
+                ('BOTTOMPADDING', (0,0), (-1,-1), 6), ('TOPPADDING', (0,0), (-1,-1), 6),
+            ]))
+            story.append(t)
+            story.append(Spacer(1, 0.5*cm))
+
+    story.append(Spacer(1, 1*cm))
+    story.append(Paragraph("<i>Dokumen ini digenerate otomatis oleh Portal Pesantren Al-Hikmah.<br/>Barakallahu fiikum.</i>", label_style))
+    doc.build(story)
+    buf.seek(0)
+    return StreamingResponse(buf, media_type="application/pdf",
+        headers={"Content-Disposition": f"attachment; filename=rapor_{santri.get('nis','santri')}.pdf"})
 
 # ---------- Wali link ----------
 @api.post("/wali/link-santri")
@@ -590,24 +745,30 @@ async def seed():
         )
 
     # Berita sample
-    if await db.berita.count_documents({}) == 0:
-        await db.berita.insert_many([
-            {"id": str(uuid.uuid4()), "judul": "Pembukaan Tahun Ajaran Baru 1446 H",
-             "ringkasan": "Pondok Pesantren Al-Hikmah resmi membuka tahun ajaran baru dengan tema 'Generasi Qurani Berakhlak Mulia'.",
-             "konten": "Bismillahirrahmanirrahim. Pondok Pesantren Al-Hikmah dengan penuh syukur membuka tahun ajaran baru 1446 H. Acara pembukaan dihadiri seluruh asatidz dan santri. Tahun ini kami menyambut 320 santri baru di berbagai jenjang.",
-             "gambar_url": "https://images.unsplash.com/photo-1512970648279-ff3398568f77?w=1200",
-             "author": "Admin Pusat", "created_at": now_utc().isoformat()},
-            {"id": str(uuid.uuid4()), "judul": "Pengumuman Jadwal Ujian Semester Ganjil",
-             "ringkasan": "Jadwal ujian semester ganjil tahun ajaran 2024/2025 telah dirilis. Mohon perhatian seluruh wali santri.",
-             "konten": "Berikut jadwal ujian semester ganjil yang akan dilaksanakan mulai 9 Desember 2024 hingga 20 Desember 2024. Wali santri dapat memantau nilai melalui portal resmi setelah ujian selesai.",
-             "gambar_url": "https://images.pexels.com/photos/19714750/pexels-photo-19714750.jpeg?auto=compress&cs=tinysrgb&w=1200",
-             "author": "Admin Pusat", "created_at": now_utc().isoformat()},
-            {"id": str(uuid.uuid4()), "judul": "Khataman Al-Qur'an Massal Akhir Semester",
-             "ringkasan": "Kegiatan khataman Al-Qur'an massal akan dilaksanakan di Aula Utama, dihadiri seluruh santri tahfizh.",
-             "konten": "Sebagai puncak kegiatan akhir semester, akan dilaksanakan khataman Al-Qur'an massal pada hari Jum'at, pukul 08.00 WIB. Wali santri dimohon hadir.",
-             "gambar_url": "https://images.unsplash.com/photo-1719194981461-fa0ec450999e?w=1200",
-             "author": "Admin Pusat", "created_at": now_utc().isoformat()},
-        ])
+    # Berita seed (upsert by judul so new HTML content replaces old text)
+    seed_berita = [
+        ("Pembukaan Tahun Ajaran Baru 1446 H",
+         "Pondok Pesantren Al-Hikmah resmi membuka tahun ajaran baru dengan tema 'Generasi Qurani Berakhlak Mulia'.",
+         "<p><em>Bismillahirrahmanirrahim.</em> Pondok Pesantren Al-Hikmah dengan penuh syukur membuka tahun ajaran baru 1446 H.</p><p>Acara pembukaan dihadiri seluruh <strong>asatidz</strong> dan <strong>santri</strong>. Tahun ini kami menyambut <strong>320 santri baru</strong> di berbagai jenjang.</p><h3>Agenda Tahun Ini</h3><ul><li>Peningkatan program tahfizh</li><li>Kelas literasi digital untuk santri</li><li>Kegiatan pengabdian masyarakat</li></ul>",
+         "https://images.unsplash.com/photo-1512970648279-ff3398568f77?w=1200"),
+        ("Pengumuman Jadwal Ujian Semester Ganjil",
+         "Jadwal ujian semester ganjil tahun ajaran 2024/2025 telah dirilis. Mohon perhatian seluruh wali santri.",
+         "<p>Berikut jadwal ujian semester ganjil yang akan dilaksanakan mulai <strong>9 Desember 2024</strong> hingga <strong>20 Desember 2024</strong>.</p><p>Wali santri dapat memantau nilai melalui portal resmi setelah ujian selesai.</p>",
+         "https://images.pexels.com/photos/19714750/pexels-photo-19714750.jpeg?auto=compress&cs=tinysrgb&w=1200"),
+        ("Khataman Al-Qur'an Massal Akhir Semester",
+         "Kegiatan khataman Al-Qur'an massal akan dilaksanakan di Aula Utama, dihadiri seluruh santri tahfizh.",
+         "<p>Sebagai puncak kegiatan akhir semester, akan dilaksanakan <strong>khataman Al-Qur'an massal</strong> pada hari Jum'at, pukul 08.00 WIB.</p><p>Wali santri dimohon hadir untuk turut mendoakan putra-putri kita.</p>",
+         "https://images.unsplash.com/photo-1719194981461-fa0ec450999e?w=1200"),
+    ]
+    for judul, ringkasan, konten, gambar in seed_berita:
+        existing = await db.berita.find_one({"judul": judul})
+        if existing:
+            await db.berita.update_one({"judul": judul}, {"$set": {"ringkasan": ringkasan, "konten": konten, "gambar_url": gambar}})
+        else:
+            await db.berita.insert_one({
+                "id": str(uuid.uuid4()), "judul": judul, "ringkasan": ringkasan, "konten": konten,
+                "gambar_url": gambar, "author": "Admin Pusat", "created_at": now_utc().isoformat(),
+            })
 
     logger.info("Seed selesai")
 

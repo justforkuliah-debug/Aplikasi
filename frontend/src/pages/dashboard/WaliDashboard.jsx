@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import { api, formatErr } from "@/lib/api";
+import { api, API_BASE, formatErr } from "@/lib/api";
 import { useAuth } from "@/context/AuthContext";
 import { Card, CardContent } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
@@ -9,7 +9,7 @@ import { Table, TableHeader, TableBody, TableRow, TableHead, TableCell } from "@
 import { Badge } from "@/components/ui/badge";
 import { Tabs, TabsList, TabsTrigger, TabsContent } from "@/components/ui/tabs";
 import { toast } from "sonner";
-import { Link2, GraduationCap, Sparkles } from "lucide-react";
+import { Link2, GraduationCap, Sparkles, FileDown } from "lucide-react";
 
 export default function WaliDashboard() {
   const { user, refresh } = useAuth();
@@ -86,9 +86,25 @@ export default function WaliDashboard() {
 
 function AnakDetail({ santri }) {
   const [data, setData] = useState(null);
+  const [downloading, setDownloading] = useState(false);
   useEffect(() => {
     api.get(`/nilai/santri/${santri.id}`).then((r) => setData(r.data));
   }, [santri.id]);
+
+  const downloadRapor = async () => {
+    setDownloading(true);
+    try {
+      const token = localStorage.getItem("token");
+      const res = await fetch(`${API_BASE}/rapor/${santri.id}`, { headers: { Authorization: `Bearer ${token}` } });
+      if (!res.ok) throw new Error("Gagal mengunduh rapor");
+      const blob = await res.blob();
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement("a"); a.href = url; a.download = `rapor_${santri.nis}.pdf`; a.click();
+      URL.revokeObjectURL(url);
+      toast.success("Rapor berhasil diunduh");
+    } catch (err) { toast.error(err.message || "Gagal mengunduh rapor"); }
+    finally { setDownloading(false); }
+  };
 
   return (
     <div className="space-y-4">
@@ -105,6 +121,9 @@ function AnakDetail({ santri }) {
                 <Badge variant="outline">{santri.lembaga_nama}</Badge>
               </div>
             </div>
+            <Button data-testid={`wali-rapor-${santri.nis}`} onClick={downloadRapor} disabled={downloading} className="bg-emerald-700 hover:bg-emerald-800 rounded-full">
+              <FileDown className="w-4 h-4 mr-2"/> {downloading ? "Menyiapkan..." : "Unduh Rapor PDF"}
+            </Button>
           </div>
         </CardContent>
       </Card>

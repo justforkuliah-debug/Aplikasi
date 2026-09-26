@@ -1,4 +1,4 @@
-import { useEffect, useState, useRef } from "react";
+import { useEffect, useState, useRef, useMemo } from "react";
 import { api, API_BASE, formatErr } from "@/lib/api";
 import { Card, CardContent } from "@/components/ui/card";
 import { Tabs, TabsList, TabsTrigger, TabsContent } from "@/components/ui/tabs";
@@ -7,10 +7,12 @@ import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Textarea } from "@/components/ui/textarea";
 import { Table, TableHeader, TableBody, TableRow, TableHead, TableCell } from "@/components/ui/table";
-import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogTrigger } from "@/components/ui/dialog";
+import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogDescription, DialogTrigger } from "@/components/ui/dialog";
+import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Badge } from "@/components/ui/badge";
+import RichTextEditor from "@/components/RichTextEditor";
 import { toast } from "sonner";
-import { Download, Upload, Plus, Users, Building2, FileText, Newspaper } from "lucide-react";
+import { Download, Upload, Plus, Users, Building2, FileText, Newspaper, Search } from "lucide-react";
 
 export default function AdminDashboard() {
   const [stats, setStats] = useState({});
@@ -64,10 +66,26 @@ function StatCard({ label, value, icon: Icon }) {
 
 function SantriTab() {
   const [items, setItems] = useState([]);
+  const [q, setQ] = useState("");
+  const [jenjang, setJenjang] = useState("all");
+  const [kelas, setKelas] = useState("all");
   const fileRef = useRef();
 
   const load = () => api.get("/santri").then((r) => setItems(r.data));
   useEffect(() => { load(); }, []);
+
+  const jenjangOptions = useMemo(() => Array.from(new Set(items.map(s => s.jenjang).filter(Boolean))), [items]);
+  const kelasOptions = useMemo(() => Array.from(new Set(items.map(s => s.kelas).filter(Boolean))), [items]);
+
+  const filtered = useMemo(() => {
+    const term = q.trim().toLowerCase();
+    return items.filter((s) => {
+      if (jenjang !== "all" && s.jenjang !== jenjang) return false;
+      if (kelas !== "all" && s.kelas !== kelas) return false;
+      if (!term) return true;
+      return [s.nis, s.nama, s.kode_unik, s.lembaga_nama].join(" ").toLowerCase().includes(term);
+    });
+  }, [items, q, jenjang, kelas]);
 
   const downloadTemplate = () => {
     const token = localStorage.getItem("token");
@@ -104,13 +122,34 @@ function SantriTab() {
             <input ref={fileRef} type="file" accept=".xlsx,.xls" hidden onChange={upload} />
           </div>
         </div>
+        <div className="flex gap-3 mb-4 flex-wrap">
+          <div className="relative flex-1 min-w-[220px]">
+            <Search className="w-4 h-4 absolute left-3 top-1/2 -translate-y-1/2 text-slate-400" />
+            <Input data-testid="admin-santri-search" placeholder="Cari NIS, nama, kode unik, lembaga..." value={q} onChange={(e) => setQ(e.target.value)} className="pl-9" />
+          </div>
+          <Select value={jenjang} onValueChange={setJenjang}>
+            <SelectTrigger data-testid="admin-santri-filter-jenjang" className="w-[160px]"><SelectValue placeholder="Semua Jenjang"/></SelectTrigger>
+            <SelectContent>
+              <SelectItem value="all">Semua Jenjang</SelectItem>
+              {jenjangOptions.map((j) => <SelectItem key={j} value={j}>{j}</SelectItem>)}
+            </SelectContent>
+          </Select>
+          <Select value={kelas} onValueChange={setKelas}>
+            <SelectTrigger data-testid="admin-santri-filter-kelas" className="w-[160px]"><SelectValue placeholder="Semua Kelas"/></SelectTrigger>
+            <SelectContent>
+              <SelectItem value="all">Semua Kelas</SelectItem>
+              {kelasOptions.map((k) => <SelectItem key={k} value={k}>{k}</SelectItem>)}
+            </SelectContent>
+          </Select>
+          <div className="text-xs text-slate-500 self-center">Menampilkan {filtered.length} dari {items.length}</div>
+        </div>
         <Table>
           <TableHeader><TableRow>
             <TableHead>NIS</TableHead><TableHead>Nama</TableHead><TableHead>Kode Unik</TableHead>
             <TableHead>Lembaga</TableHead><TableHead>Kelas</TableHead>
           </TableRow></TableHeader>
           <TableBody>
-            {items.map((s) => (
+            {filtered.map((s) => (
               <TableRow key={s.id} data-testid={`santri-row-${s.nis}`}>
                 <TableCell className="font-mono text-sm">{s.nis}</TableCell>
                 <TableCell className="font-medium">{s.nama}</TableCell>
@@ -119,7 +158,7 @@ function SantriTab() {
                 <TableCell>{s.kelas}</TableCell>
               </TableRow>
             ))}
-            {items.length === 0 && <TableRow><TableCell colSpan={5} className="text-center text-slate-500 py-8">Belum ada data santri</TableCell></TableRow>}
+            {filtered.length === 0 && <TableRow><TableCell colSpan={5} className="text-center text-slate-500 py-8">Tidak ada santri yang cocok</TableCell></TableRow>}
           </TableBody>
         </Table>
       </CardContent>
@@ -196,13 +235,18 @@ function BeritaTab() {
           <h3 className="font-display text-xl font-semibold text-slate-900">Kelola Berita</h3>
           <Dialog open={open} onOpenChange={setOpen}>
             <DialogTrigger asChild><Button data-testid="admin-add-berita" className="bg-emerald-700 hover:bg-emerald-800"><Plus className="w-4 h-4 mr-2"/> Berita Baru</Button></DialogTrigger>
-            <DialogContent className="max-w-2xl">
-              <DialogHeader><DialogTitle>Posting Berita Baru</DialogTitle></DialogHeader>
+            <DialogContent className="max-w-3xl max-h-[90vh] overflow-y-auto">
+              <DialogHeader>
+                <DialogTitle>Posting Berita Baru</DialogTitle>
+                <DialogDescription>Gunakan editor rich-text untuk memformat konten berita.</DialogDescription>
+              </DialogHeader>
               <form onSubmit={submit} className="space-y-3">
                 <div className="space-y-1"><Label>Judul</Label><Input data-testid="berita-judul" required value={f.judul} onChange={(e)=>setF({...f, judul:e.target.value})}/></div>
                 <div className="space-y-1"><Label>Ringkasan</Label><Textarea required value={f.ringkasan} onChange={(e)=>setF({...f, ringkasan:e.target.value})}/></div>
-                <div className="space-y-1"><Label>Konten</Label><Textarea required rows={6} value={f.konten} onChange={(e)=>setF({...f, konten:e.target.value})}/></div>
-                <div className="space-y-1"><Label>URL Gambar (opsional)</Label><Input value={f.gambar_url} onChange={(e)=>setF({...f, gambar_url:e.target.value})}/></div>
+                <div className="space-y-1"><Label>Konten</Label>
+                  <RichTextEditor value={f.konten} onChange={(v)=>setF({...f, konten:v})} />
+                </div>
+                <div className="space-y-1"><Label>URL Gambar (opsional)</Label><Input value={f.gambar_url} onChange={(e)=>setF({...f, gambar_url:e.target.value})} placeholder="https://..."/></div>
                 <Button data-testid="berita-submit" type="submit" className="w-full bg-emerald-700 hover:bg-emerald-800">Publikasikan</Button>
               </form>
             </DialogContent>
