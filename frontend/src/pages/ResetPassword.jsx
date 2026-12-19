@@ -14,7 +14,6 @@ export default function ResetPassword() {
   const nav = useNavigate();
   const [step, setStep] = useState(1);
   const [email, setEmail] = useState("");
-  const [demoOtp, setDemoOtp] = useState("");
   const [otp, setOtp] = useState("");
   const [password, setPassword] = useState("");
   const [loading, setLoading] = useState(false);
@@ -24,7 +23,6 @@ export default function ResetPassword() {
     setLoading(true);
     try {
       const { data } = await api.post("/auth/forgot-password", { email });
-      if (data.demo_otp) setDemoOtp(data.demo_otp);
       toast.success(data.message);
       setStep(2);
     } catch (err) { toast.error(formatErr(err)); }
@@ -66,7 +64,6 @@ export default function ResetPassword() {
             )}
             {step === 2 && (
               <form onSubmit={submitReset} className="space-y-4">
-                {demoOtp && <p className="text-xs text-emerald-700 bg-emerald-50 px-3 py-2 rounded-lg text-center">Mode Demo · OTP: <b>{demoOtp}</b></p>}
                 <div className="space-y-1.5 text-center">
                   <Label className="block text-center">Kode OTP</Label>
                   <div className="flex justify-center">
@@ -79,7 +76,7 @@ export default function ResetPassword() {
                 </div>
                 <div className="space-y-1.5">
                   <Label>Kata Sandi Baru</Label>
-                  <Input data-testid="reset-password-new" type="password" required minLength={6} value={password} onChange={(e) => setPassword(e.target.value)} placeholder="min. 6 karakter" />
+                  <Input data-testid="reset-password-new" type="password" required minLength={8} value={password} onChange={(e) => setPassword(e.target.value)} placeholder="min. 8 karakter" />
                 </div>
                 <Button data-testid="reset-submit" disabled={loading || otp.length !== 6} type="submit" className="w-full bg-emerald-700 hover:bg-emerald-800 rounded-full h-11">
                   {loading ? "Memproses..." : "Ubah Kata Sandi"}

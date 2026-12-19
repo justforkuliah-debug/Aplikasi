@@ -20,8 +20,9 @@ export default function Register() {
     setLoading(true);
     try {
       const { data } = await api.post("/auth/register", f);
-      toast.success(`Akun dibuat. OTP demo: ${data.demo_otp}`);
-      nav(`/verifikasi-otp?email=${encodeURIComponent(data.email)}&demo=${data.demo_otp}`);
+      if (data.otp_terkirim_via_wa) toast.success("Akun dibuat. Kode OTP dikirim ke WhatsApp Anda");
+      else toast.warning(data.message);
+      nav(`/verifikasi-otp?email=${encodeURIComponent(data.email)}`);
     } catch (err) { toast.error(formatErr(err)); }
     finally { setLoading(false); }
   };
@@ -32,7 +33,7 @@ export default function Register() {
         <div className="text-center mb-8">
           <div className="w-14 h-14 rounded-2xl bg-emerald-700 grid place-items-center mx-auto text-white"><UserPlus className="w-6 h-6"/></div>
           <h1 className="font-display text-3xl font-bold text-slate-900 mt-5">Daftar Akun Wali</h1>
-          <p className="text-sm text-slate-500 mt-2">Tahap 1: Buat akun. Tahap 2: Tautkan dengan anak via kode unik.</p>
+          <p className="text-sm text-slate-500 mt-2">Tahap 1: Buat akun. Tahap 2: Tautkan dengan anak via kode tautan dari pesantren.</p>
         </div>
         <Card className="rounded-2xl">
           <CardContent className="p-6">

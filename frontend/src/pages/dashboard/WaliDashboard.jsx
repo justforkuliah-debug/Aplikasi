@@ -34,7 +34,7 @@ export default function WaliDashboard() {
     e.preventDefault();
     setLoading(true);
     try {
-      const { data } = await api.post("/wali/link-santri", { kode_unik: kode });
+      const { data } = await api.post("/wali/link-santri", { kode_tautan: kode });
       toast.success(data.message);
       setKode("");
       await refresh();
@@ -57,13 +57,13 @@ export default function WaliDashboard() {
             <div className="w-12 h-12 rounded-xl bg-emerald-700 text-white grid place-items-center flex-shrink-0"><Link2 className="w-5 h-5"/></div>
             <div className="flex-1 min-w-[200px]">
               <h3 className="font-display text-lg font-semibold text-slate-900">Tautkan Anak Anda</h3>
-              <p className="text-sm text-slate-600 mt-1">Masukkan Kode Unik Santri yang diberikan pihak pesantren (contoh demo: <code className="bg-white px-1.5 py-0.5 rounded text-emerald-700 font-mono text-xs">SANTRI001</code> / <code className="bg-white px-1.5 py-0.5 rounded text-emerald-700 font-mono text-xs">SANTRI002</code>)</p>
+              <p className="text-sm text-slate-600 mt-1">Masukkan Kode Tautan sekali pakai (12 karakter, mis. <code className="bg-white px-1.5 py-0.5 rounded text-emerald-700 font-mono text-xs">ABCD-EFGH-JKLM</code>) yang diberikan pihak pesantren kepada Anda.</p>
             </div>
           </div>
           <form onSubmit={link} className="mt-5 flex gap-3 flex-wrap">
             <div className="flex-1 min-w-[200px] space-y-1.5">
-              <Label className="text-xs text-slate-600">Kode Unik Santri</Label>
-              <Input data-testid="wali-kode-input" placeholder="Mis: SANTRI001" value={kode} onChange={(e) => setKode(e.target.value)} className="font-mono uppercase"/>
+              <Label className="text-xs text-slate-600">Kode Tautan</Label>
+              <Input data-testid="wali-kode-input" placeholder="XXXX-XXXX-XXXX" value={kode} onChange={(e) => setKode(e.target.value)} className="font-mono uppercase" autoComplete="off"/>
             </div>
             <Button data-testid="wali-link-submit" type="submit" disabled={loading || !kode} className="bg-emerald-700 hover:bg-emerald-800 self-end h-10 rounded-full px-6">
               {loading ? "Memproses..." : "Tautkan"}

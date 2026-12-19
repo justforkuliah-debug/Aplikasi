@@ -13,6 +13,7 @@ import StatistikNilai from "@/components/StatistikNilai";
 import AbsensiTab from "@/pages/dashboard/AbsensiTab";
 import PrestasiTab from "@/pages/dashboard/PrestasiTab";
 import TabunganTab from "@/pages/dashboard/TabunganTab";
+import { KodeTautanButton } from "@/components/KodeTautanButton";
 
 export default function LembagaDashboard() {
   const [stats, setStats] = useState({});
@@ -125,7 +126,7 @@ export default function LembagaDashboard() {
               <Table>
                 <TableHeader><TableRow>
                   <TableHead>NIS</TableHead><TableHead>Nama</TableHead>
-                  <TableHead>Kelas</TableHead><TableHead>JK</TableHead>
+                  <TableHead>Kelas</TableHead><TableHead>JK</TableHead><TableHead>Aksi</TableHead>
                 </TableRow></TableHeader>
                 <TableBody>
                   {filtered.map((s) => (
@@ -134,9 +135,10 @@ export default function LembagaDashboard() {
                       <TableCell className="font-medium">{s.nama}</TableCell>
                       <TableCell>{s.kelas}</TableCell>
                       <TableCell><Badge variant="outline">{s.jenis_kelamin}</Badge></TableCell>
+                      <TableCell><KodeTautanButton santri={s}/></TableCell>
                     </TableRow>
                   ))}
-                  {filtered.length === 0 && <TableRow><TableCell colSpan={4} className="text-center text-slate-500 py-8">Tidak ada santri yang cocok</TableCell></TableRow>}
+                  {filtered.length === 0 && <TableRow><TableCell colSpan={5} className="text-center text-slate-500 py-8">Tidak ada santri yang cocok</TableCell></TableRow>}
                 </TableBody>
               </Table>
             </CardContent>

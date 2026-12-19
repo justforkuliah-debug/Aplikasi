@@ -23,8 +23,9 @@ export default function Login() {
     try {
       const { data } = await api.post("/auth/login", { email, password });
       if (data.requires_otp) {
-        toast.info(`OTP demo: ${data.demo_otp}`);
-        nav(`/verifikasi-otp?email=${encodeURIComponent(data.email)}&demo=${data.demo_otp}`);
+        if (data.otp_terkirim_via_wa) toast.info("Kode OTP telah dikirim ke WhatsApp Anda");
+        else toast.warning(data.message);
+        nav(`/verifikasi-otp?email=${encodeURIComponent(data.email)}`);
         return;
       }
       await login(data.token);

@@ -14,6 +14,7 @@ from typing import List, Optional, Literal
 import jwt
 import bcrypt
 import secrets
+import hashlib
 import requests
 import pandas as pd
 from fastapi import FastAPI, APIRouter, HTTPException, Depends, Request, UploadFile, File, Form, Response
@@ -115,8 +116,31 @@ api = APIRouter(prefix="/api")
 logging.basicConfig(level=logging.INFO, format='%(asctime)s - %(name)s - %(levelname)s - %(message)s')
 logger = logging.getLogger("pesantren")
 
-JWT_SECRET = os.environ["JWT_SECRET"]
+JWT_SECRET = os.environ.get("JWT_SECRET", "")
 JWT_ALG = "HS256"
+WEAK_DEFAULT_PASSWORDS = {"admin123", "lembaga123", "wali123", "password", "12345678"}
+
+def _strong_secret(v: str) -> bool:
+    return len(v) >= 32 and "default" not in v.lower() and "change-in-production" not in v.lower() and "d3f4ult" not in v.lower()
+
+def _strong_password(v: str) -> bool:
+    return len(v) >= 12 and v.lower() not in WEAK_DEFAULT_PASSWORDS
+
+async def init_jwt_secret():
+    global JWT_SECRET
+    if _strong_secret(JWT_SECRET):
+        return
+    doc = await db.app_config.find_one({"_id": "jwt_secret"})
+    if not doc:
+        await db.app_config.update_one({"_id": "jwt_secret"}, {"$setOnInsert": {"value": secrets.token_urlsafe(64)}}, upsert=True)
+        doc = await db.app_config.find_one({"_id": "jwt_secret"})
+    JWT_SECRET = doc["value"]
+    logger.info("JWT_SECRET bawaan lemah, memakai secret acak yang tersimpan di database")
+
+def new_otp() -> str:
+    return f"{secrets.randbelow(1000000):06d}"
+
+OTP_MAX_ATTEMPTS = 5
 ACCESS_TTL_MIN = 60 * 24  # 1 day token for simplicity in MVP
 
 Role = Literal["admin", "lembaga", "wali"]
@@ -261,7 +285,7 @@ class PendaftaranIn(BaseModel):
     catatan: Optional[str] = ""
 
 class LinkSantriIn(BaseModel):
-    kode_unik: str
+    kode_tautan: str
 
 class AbsensiRowIn(BaseModel):
     santri_id: str
@@ -306,32 +330,43 @@ async def register(body: RegisterIn):
         "created_at": now_utc().isoformat(),
     }
     await db.users.insert_one(user)
-    otp = f"{random.randint(0, 999999):06d}"
+    otp = new_otp()
     await db.otps.insert_one({
         "email": email,
         "otp": otp,
+        "attempts": 0,
         "expires_at": (now_utc() + timedelta(minutes=10)).isoformat(),
         "created_at": now_utc().isoformat(),
     })
-    logger.info(f"[OTP] {email} -> {otp}")
     wa_res = send_whatsapp(body.no_hp, f"Assalamu'alaikum {body.nama},\n\nKode OTP Portal Pesantren Al-Hikmah Anda: *{otp}*\nBerlaku 10 menit.\n\nJangan bagikan kode ini kepada siapapun.")
-    resp = {
-        "message": "Registrasi berhasil. Silakan verifikasi OTP.",
+    return {
+        "message": "Registrasi berhasil. Silakan verifikasi OTP." if wa_res["sent"] else OTP_NOT_SENT_MSG,
         "email": email,
         "otp_terkirim_via_wa": wa_res["sent"],
     }
-    if not wa_res["sent"]:
-        resp["demo_otp"] = otp  # MOCKED fallback when Twilio not configured
-    return resp
+
+OTP_NOT_SENT_MSG = "Kode OTP belum dapat dikirim karena layanan WhatsApp belum aktif. Silakan hubungi pihak pesantren."
+
+async def _check_otp(collection, email: str, otp: str) -> dict:
+    rec = await collection.find_one({"email": email})
+    if not rec:
+        raise HTTPException(400, "Kode OTP salah atau kadaluarsa")
+    if datetime.fromisoformat(rec["expires_at"]) < now_utc():
+        await collection.delete_many({"email": email})
+        raise HTTPException(400, "Kode OTP telah kadaluarsa")
+    if not secrets.compare_digest(rec["otp"], otp.strip()):
+        attempts = rec.get("attempts", 0) + 1
+        if attempts >= OTP_MAX_ATTEMPTS:
+            await collection.delete_many({"email": email})
+            raise HTTPException(400, "Terlalu banyak percobaan. Silakan minta kode OTP baru.")
+        await collection.update_one({"_id": rec["_id"]}, {"$set": {"attempts": attempts}})
+        raise HTTPException(400, "Kode OTP salah")
+    return rec
 
 @api.post("/auth/verify-otp")
 async def verify_otp(body: VerifyOtpIn):
     email = body.email.lower().strip()
-    rec = await db.otps.find_one({"email": email, "otp": body.otp})
-    if not rec:
-        raise HTTPException(400, "Kode OTP salah")
-    if datetime.fromisoformat(rec["expires_at"]) < now_utc():
-        raise HTTPException(400, "Kode OTP telah kadaluarsa")
+    await _check_otp(db.otps, email, body.otp)
     await db.users.update_one({"email": email}, {"$set": {"verified": True}})
     await db.otps.delete_many({"email": email})
     user = await db.users.find_one({"email": email})
@@ -346,20 +381,17 @@ async def resend_otp(body: dict):
     user = await db.users.find_one({"email": email})
     if not user:
         raise HTTPException(404, "Pengguna tidak ditemukan")
-    otp = f"{random.randint(0, 999999):06d}"
+    otp = new_otp()
     await db.otps.delete_many({"email": email})
     await db.otps.insert_one({
         "email": email,
         "otp": otp,
+        "attempts": 0,
         "expires_at": (now_utc() + timedelta(minutes=10)).isoformat(),
         "created_at": now_utc().isoformat(),
     })
-    logger.info(f"[OTP-RESEND] {email} -> {otp}")
     wa_res = send_whatsapp(user.get("no_hp", ""), f"Kode OTP Portal Pesantren Al-Hikmah: *{otp}* (berlaku 10 menit)")
-    resp = {"message": "OTP dikirim ulang", "otp_terkirim_via_wa": wa_res["sent"]}
-    if not wa_res["sent"]:
-        resp["demo_otp"] = otp
-    return resp
+    return {"message": "OTP dikirim ulang" if wa_res["sent"] else OTP_NOT_SENT_MSG, "otp_terkirim_via_wa": wa_res["sent"]}
 
 @api.post("/auth/login")
 async def login(body: LoginIn):
@@ -369,18 +401,17 @@ async def login(body: LoginIn):
         raise HTTPException(401, "Email atau kata sandi salah")
     if user["role"] == "wali" and not user.get("verified", False):
         # send OTP and force verification
-        otp = f"{random.randint(0, 999999):06d}"
+        otp = new_otp()
         await db.otps.delete_many({"email": email})
         await db.otps.insert_one({
-            "email": email, "otp": otp,
+            "email": email, "otp": otp, "attempts": 0,
             "expires_at": (now_utc() + timedelta(minutes=10)).isoformat(),
             "created_at": now_utc().isoformat(),
         })
-        logger.info(f"[OTP-LOGIN] {email} -> {otp}")
         wa_res = send_whatsapp(user.get("no_hp", ""), f"Kode OTP masuk Portal Pesantren: *{otp}*")
         resp = {"requires_otp": True, "email": email, "otp_terkirim_via_wa": wa_res["sent"]}
         if not wa_res["sent"]:
-            resp["demo_otp"] = otp
+            resp["message"] = OTP_NOT_SENT_MSG
         return resp
     token = create_token(user["id"], user["role"], user["email"])
     return {"message": "Login berhasil", "token": token, "user": clean(user)}
@@ -787,19 +818,52 @@ async def broadcast_rapor(_: dict = Depends(require_roles("admin"))):
                 total_terkirim += 1
     return {"message": "Broadcast rapor selesai", "total_wali": total_wali, "total_pesan": total_pesan, "wa_terkirim": total_terkirim, "wa_enabled": TWILIO_ENABLED}
 
-# ---------- Wali link ----------
+# ---------- Wali link (kode tautan sekali pakai) ----------
+LINK_CODE_ALPHABET = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789"
+LINK_CODE_TTL_DAYS = 30
+
+def _normalize_link_code(kode: str) -> str:
+    return "".join(ch for ch in kode.upper() if ch.isalnum())
+
+def _hash_link_code(kode: str) -> str:
+    return hashlib.sha256(_normalize_link_code(kode).encode()).hexdigest()
+
+@api.post("/santri/{santri_id}/kode-tautan")
+async def buat_kode_tautan(santri_id: str, user: dict = Depends(require_roles("admin", "lembaga"))):
+    santri = await db.santri.find_one({"id": santri_id})
+    if not santri:
+        raise HTTPException(404, "Santri tidak ditemukan")
+    if user["role"] == "lembaga" and santri.get("lembaga_id") != user.get("lembaga_id"):
+        raise HTTPException(403, "Santri bukan milik lembaga Anda")
+    raw = "".join(secrets.choice(LINK_CODE_ALPHABET) for _ in range(12))
+    kode = f"{raw[:4]}-{raw[4:8]}-{raw[8:]}"
+    expires = now_utc() + timedelta(days=LINK_CODE_TTL_DAYS)
+    await db.link_codes.update_one(
+        {"santri_id": santri_id},
+        {"$set": {"santri_id": santri_id, "code_hash": _hash_link_code(kode), "expires_at": expires.isoformat(),
+                  "created_by": user["email"], "created_at": now_utc().isoformat()}},
+        upsert=True,
+    )
+    return {"kode_tautan": kode, "berlaku_sampai": expires.isoformat(), "santri_nama": santri["nama"]}
+
 @api.post("/wali/link-santri")
 async def link_santri(body: LinkSantriIn, user: dict = Depends(require_roles("wali"))):
-    kode = body.kode_unik.strip().upper()
-    santri = await db.santri.find_one({"kode_unik": kode})
+    if len(_normalize_link_code(body.kode_tautan)) != 12:
+        raise HTTPException(400, "Format kode tautan tidak valid")
+    rec = await db.link_codes.find_one_and_delete({
+        "code_hash": _hash_link_code(body.kode_tautan),
+        "expires_at": {"$gt": now_utc().isoformat()},
+    })
+    if not rec:
+        raise HTTPException(404, "Kode tautan tidak valid, sudah dipakai, atau kadaluarsa")
+    santri = await db.santri.find_one({"id": rec["santri_id"]}, {"_id": 0})
     if not santri:
-        raise HTTPException(404, "Kode unik santri tidak ditemukan")
-    sid = santri["id"]
+        raise HTTPException(404, "Santri tidak ditemukan")
     await db.users.update_one(
         {"id": user["id"]},
-        {"$addToSet": {"linked_santri_ids": sid}},
+        {"$addToSet": {"linked_santri_ids": santri["id"]}},
     )
-    return {"message": f"Berhasil menghubungkan dengan {santri['nama']}", "santri": {k: v for k, v in santri.items() if k != "_id"}}
+    return {"message": f"Berhasil menghubungkan dengan {santri['nama']}", "santri": santri}
 
 # ---------- Password Reset ----------
 @api.post("/auth/forgot-password")
@@ -809,31 +873,24 @@ async def forgot_password(body: ForgotPasswordIn):
     # Do not leak whether the email is registered
     if not user:
         return {"message": "Jika email terdaftar, kode OTP telah dikirim.", "otp_terkirim_via_wa": False}
-    otp = f"{random.randint(0, 999999):06d}"
+    otp = new_otp()
     await db.password_reset_otps.delete_many({"email": email})
     await db.password_reset_otps.insert_one({
-        "email": email, "otp": otp,
+        "email": email, "otp": otp, "attempts": 0,
         "expires_at": (now_utc() + timedelta(minutes=15)).isoformat(),
         "created_at": now_utc().isoformat(),
     })
-    logger.info(f"[RESET-OTP] {email} -> {otp}")
     wa_res = send_whatsapp(user.get("no_hp", ""), f"Kode reset kata sandi Portal Pesantren: *{otp}*\nBerlaku 15 menit. Abaikan jika Anda tidak meminta reset.")
-    resp = {"message": "Jika email terdaftar, kode OTP telah dikirim.", "otp_terkirim_via_wa": wa_res["sent"]}
     if not wa_res["sent"]:
-        resp["demo_otp"] = otp
-    return resp
+        logger.warning("Reset OTP tidak terkirim: layanan WhatsApp belum aktif")
+    return {"message": "Jika email terdaftar, kode OTP telah dikirim.", "otp_terkirim_via_wa": wa_res["sent"]}
 
 @api.post("/auth/reset-password")
 async def reset_password(body: ResetPasswordIn):
     email = body.email.lower().strip()
-    rec = await db.password_reset_otps.find_one({"email": email, "otp": body.otp})
-    if not rec:
-        raise HTTPException(400, "Kode OTP salah atau kadaluarsa")
-    if datetime.fromisoformat(rec["expires_at"]) < now_utc():
-        await db.password_reset_otps.delete_many({"email": email})
-        raise HTTPException(400, "Kode OTP kadaluarsa")
-    if len(body.password_baru) < 6:
-        raise HTTPException(400, "Kata sandi baru minimal 6 karakter")
+    await _check_otp(db.password_reset_otps, email, body.otp)
+    if len(body.password_baru) < 8:
+        raise HTTPException(400, "Kata sandi baru minimal 8 karakter")
     await db.users.update_one({"email": email}, {"$set": {"password_hash": hash_password(body.password_baru)}})
     await db.password_reset_otps.delete_many({"email": email})
     return {"message": "Kata sandi berhasil diubah. Silakan login."}
@@ -1258,21 +1315,38 @@ app.add_middleware(
 )
 
 # ---------- Seed ----------
+async def _ensure_seed_account(email: str, env_key: str, weak_default: str, fields: dict) -> bool:
+    """Create/rotate a seeded account; never leave it with a weak or published password."""
+    pw = os.environ.get(env_key, "")
+    strong = _strong_password(pw)
+    existing = await db.users.find_one({"email": email})
+    if not existing:
+        if not strong:
+            logger.warning(f"Akun {email} tidak dibuat: {env_key} belum diisi kata sandi kuat (min. 12 karakter)")
+            return False
+        await db.users.insert_one({"id": str(uuid.uuid4()), "email": email, "password_hash": hash_password(pw),
+                                   "verified": True, "created_at": now_utc().isoformat(), **fields})
+        return True
+    weak_candidates = {weak_default} | ({pw} if pw and not strong else set())
+    if any(verify_password(w, existing.get("password_hash", "")) for w in weak_candidates):
+        new_hash = hash_password(pw if strong else secrets.token_urlsafe(32))
+        await db.users.update_one({"email": email}, {"$set": {"password_hash": new_hash}})
+        logger.warning(f"Kata sandi bawaan akun {email} diganti" + ("" if strong else " (akun dikunci sampai kata sandi kuat diisi)"))
+    return False
+
 async def seed():
     # Ensure indexes
     await db.users.create_index("email", unique=True)
     await db.santri.create_index("nis", unique=True)
     await db.santri.create_index("kode_unik", unique=True)
     await db.lembaga.create_index("kode", unique=True)
+    await db.link_codes.create_index("code_hash")
+    await db.link_codes.create_index("santri_id", unique=True)
 
     # Admin
     admin_email = os.environ["ADMIN_EMAIL"].lower()
-    if not await db.users.find_one({"email": admin_email}):
-        await db.users.insert_one({
-            "id": str(uuid.uuid4()), "nama": "Admin Pusat", "email": admin_email,
-            "no_hp": "081200000000", "password_hash": hash_password(os.environ["ADMIN_PASSWORD"]),
-            "role": "admin", "verified": True, "created_at": now_utc().isoformat(),
-        })
+    await _ensure_seed_account(admin_email, "ADMIN_PASSWORD", "admin123",
+                               {"nama": "Admin Pusat", "no_hp": "081200000000", "role": "admin"})
 
     # Lembaga
     lembaga_kode = "ALH-SMP"
@@ -1287,13 +1361,8 @@ async def seed():
         await db.lembaga.insert_one(lembaga)
 
     lembaga_email = os.environ["LEMBAGA_EMAIL"].lower()
-    if not await db.users.find_one({"email": lembaga_email}):
-        await db.users.insert_one({
-            "id": str(uuid.uuid4()), "nama": "Operator Al-Hikmah SMP", "email": lembaga_email,
-            "no_hp": "081200000001", "password_hash": hash_password(os.environ["LEMBAGA_PASSWORD"]),
-            "role": "lembaga", "verified": True, "lembaga_id": lembaga["id"],
-            "created_at": now_utc().isoformat(),
-        })
+    await _ensure_seed_account(lembaga_email, "LEMBAGA_PASSWORD", "lembaga123",
+                               {"nama": "Operator Al-Hikmah SMP", "no_hp": "081200000001", "role": "lembaga", "lembaga_id": lembaga["id"]})
 
     # Santri (2 anak)
     santri_samples = [
@@ -1338,21 +1407,10 @@ async def seed():
                 }}, upsert=True,
             )
 
-    # Wali (verified + linked)
+    # Wali demo (hanya dibuat bila WALI_PASSWORD kuat; kata sandi bawaan diganti)
     wali_email = os.environ["WALI_EMAIL"].lower()
-    existing_wali = await db.users.find_one({"email": wali_email})
-    if not existing_wali:
-        await db.users.insert_one({
-            "id": str(uuid.uuid4()), "nama": "Bapak Hasan", "email": wali_email,
-            "no_hp": "081200000002", "password_hash": hash_password(os.environ["WALI_PASSWORD"]),
-            "role": "wali", "verified": True, "linked_santri_ids": santri_ids,
-            "created_at": now_utc().isoformat(),
-        })
-    else:
-        await db.users.update_one(
-            {"email": wali_email},
-            {"$set": {"verified": True, "linked_santri_ids": santri_ids}},
-        )
+    await _ensure_seed_account(wali_email, "WALI_PASSWORD", "wali123",
+                               {"nama": "Bapak Hasan", "no_hp": "081200000002", "role": "wali", "linked_santri_ids": santri_ids})
 
     # Berita sample
     # Berita seed (upsert by judul so new HTML content replaces old text)
@@ -1406,6 +1464,7 @@ async def seed():
 
 @app.on_event("startup")
 async def startup_event():
+    await init_jwt_secret()
     try:
         init_storage()
     except Exception as e:

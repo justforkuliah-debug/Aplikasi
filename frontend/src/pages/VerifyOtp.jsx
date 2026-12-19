@@ -12,7 +12,6 @@ import { ShieldCheck } from "lucide-react";
 export default function VerifyOtp() {
   const [params] = useSearchParams();
   const email = params.get("email") || "";
-  const demo = params.get("demo") || "";
   const nav = useNavigate();
   const { login } = useAuth();
   const [otp, setOtp] = useState("");
@@ -37,7 +36,8 @@ export default function VerifyOtp() {
   const resend = async () => {
     try {
       const { data } = await api.post("/auth/resend-otp", { email });
-      toast.success(`OTP baru: ${data.demo_otp}`);
+      if (data.otp_terkirim_via_wa) toast.success("Kode OTP baru dikirim ke WhatsApp Anda");
+      else toast.warning(data.message);
     } catch (err) { toast.error(formatErr(err)); }
   };
 
@@ -47,8 +47,7 @@ export default function VerifyOtp() {
         <div className="text-center mb-8">
           <div className="w-14 h-14 rounded-2xl bg-emerald-700 grid place-items-center mx-auto text-white"><ShieldCheck className="w-6 h-6"/></div>
           <h1 className="font-display text-3xl font-bold text-slate-900 mt-5">Verifikasi OTP</h1>
-          <p className="text-sm text-slate-500 mt-2">Masukkan 6 digit kode yang dikirim ke<br/><span className="font-medium text-slate-700">{email}</span></p>
-          {demo && <p className="mt-3 text-xs text-emerald-700 bg-emerald-50 inline-block px-3 py-1 rounded-full">Mode Demo · Kode OTP Anda: <b>{demo}</b></p>}
+          <p className="text-sm text-slate-500 mt-2">Masukkan 6 digit kode yang dikirim via WhatsApp untuk<br/><span className="font-medium text-slate-700">{email}</span></p>
         </div>
         <Card className="rounded-2xl">
           <CardContent className="p-6">

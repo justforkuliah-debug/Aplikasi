@@ -17,6 +17,7 @@ import StatistikNilai from "@/components/StatistikNilai";
 import KegiatanTab from "@/pages/dashboard/KegiatanTab";
 import PrestasiTab from "@/pages/dashboard/PrestasiTab";
 import TabunganTab from "@/pages/dashboard/TabunganTab";
+import { KodeTautanButton } from "@/components/KodeTautanButton";
 import { toast } from "sonner";
 import { Download, Upload, Plus, Users, Building2, FileText, Newspaper, Search, Camera, Send } from "lucide-react";
 
@@ -212,6 +213,7 @@ function SantriTab() {
                   <Button data-testid={`santri-photo-${s.nis}`} variant="outline" size="sm" onClick={() => openPhoto(s.id)}>
                     <Camera className="w-3.5 h-3.5 mr-1"/> Foto
                   </Button>
+                  <span className="ml-2"><KodeTautanButton santri={s}/></span>
                 </TableCell>
               </TableRow>
             ))}
