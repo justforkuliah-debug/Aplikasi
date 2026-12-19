@@ -22,7 +22,7 @@ export default function DashboardLayout() {
           <Link to="/" className="flex items-center gap-2">
             <div className="w-9 h-9 rounded-xl bg-emerald-700 grid place-items-center text-white"><Moon className="w-5 h-5"/></div>
             <div className="leading-tight">
-              <div className="font-display font-bold text-slate-900">Al-Hikmah</div>
+              <div className="font-display font-bold text-slate-900">Al-Jauhar</div>
               <div className="text-[10px] uppercase tracking-[0.2em] text-emerald-700 font-semibold">{roleLabel}</div>
             </div>
           </Link>

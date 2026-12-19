@@ -49,7 +49,7 @@ export default function WaliDashboard() {
       <div>
         <div className="label-eyebrow mb-2">Panel Wali Santri</div>
         <h1 className="font-display text-3xl md:text-4xl font-bold text-slate-900">Assalamu'alaikum, {user.nama}</h1>
-        <p className="text-slate-600 mt-2">Pantau perkembangan dan nilai anak Anda di Pondok Pesantren Al-Hikmah.</p>
+        <p className="text-slate-600 mt-2">Pantau perkembangan dan nilai anak Anda di Pondok Pesantren Al-Jauhar Tungkaran.</p>
       </div>
 
       {/* Link santri */}

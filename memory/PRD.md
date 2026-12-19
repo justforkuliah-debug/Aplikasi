@@ -1,4 +1,4 @@
-# PRD — Portal Pesantren Al-Hikmah
+# PRD — Portal Pondok Pesantren Al-Jauhar Tungkaran
 
 ## Original Problem Statement
 Website Sekolah/Pesantren dinamis. Frontend React (Bahasa Indonesia, nuansa Islami modern hijau & putih), Backend FastAPI, Database MongoDB. Fase 1 (Aha Moment):
@@ -84,3 +84,8 @@ Website Sekolah/Pesantren dinamis. Frontend React (Bahasa Indonesia, nuansa Isla
 ## Known Notes
 - OTP di-**MOCKED**: server mengembalikan `demo_otp` di response register/login untuk mode demo. Wajib diganti dengan gateway asli sebelum produksi.
 - JWT disimpan di localStorage; untuk produksi disarankan httpOnly cookie.
+
+### Iterasi 7 (19 Dec 2026)
+- ✅ Nama pondok diganti: "Pondok Pesantren Al-Jauhar Tungkaran" (singkat: "Al-Jauhar") di semua halaman, judul tab, rapor PDF, pesan WA. Data lama (lembaga, berita, kegiatan, nama user) diperbarui sekali via `migrate_brand_name` (flag `app_config.brand_aljauhar_v1`). APP_PREFIX storage tetap `pesantren-alhikmah` agar foto/sertifikat lama tetap bisa diakses.
+- ✅ Akun seed yang terkunci (`seed_locked`) dibuka otomatis saat kata sandi kuat diisi. ADMIN_PASSWORD sudah kuat → admin aktif. LEMBAGA_PASSWORD masih terlalu pendek (3 karakter) → akun lembaga tetap terkunci.
+- Kontak footer kini placeholder "Tungkaran · 0812-0000-0000" (alamat/email asli belum diberikan)

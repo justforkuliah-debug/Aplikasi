@@ -65,7 +65,7 @@ export default function Kalender() {
           <div className="label-eyebrow">Kalender Kegiatan</div>
         </div>
         <h1 className="font-display text-4xl md:text-5xl font-bold text-slate-900">Agenda Pesantren</h1>
-        <p className="text-slate-600 mt-3 max-w-2xl">Ikuti agenda ujian, khataman, libur, dan kegiatan penting lain di Pondok Pesantren Al-Hikmah.</p>
+        <p className="text-slate-600 mt-3 max-w-2xl">Ikuti agenda ujian, khataman, libur, dan kegiatan penting lain di Pondok Pesantren Al-Jauhar Tungkaran.</p>
 
         <div className="mt-10">
           <h2 className="font-display text-2xl font-semibold text-slate-900 mb-4">Kegiatan Mendatang</h2>

@@ -27,7 +27,7 @@ export default function PublicLayout({ children }) {
               <Moon className="w-5 h-5" />
             </div>
             <div className="leading-tight">
-              <div className="font-display text-lg font-bold text-slate-900">Al-Hikmah</div>
+              <div className="font-display text-lg font-bold text-slate-900">Al-Jauhar</div>
               <div className="text-[10px] uppercase tracking-[0.2em] text-emerald-700 font-semibold">Portal Pesantren</div>
             </div>
           </Link>
@@ -55,7 +55,7 @@ export default function PublicLayout({ children }) {
       <footer className="border-t border-slate-200 bg-white">
         <div className="max-w-7xl mx-auto px-6 py-10 grid md:grid-cols-3 gap-8">
           <div>
-            <div className="font-display font-bold text-lg text-slate-900">Pondok Pesantren Al-Hikmah</div>
+            <div className="font-display font-bold text-lg text-slate-900">Pondok Pesantren Al-Jauhar Tungkaran</div>
             <p className="text-sm text-slate-500 mt-2">Mendidik generasi Qurani yang berakhlak mulia, cerdas, dan mandiri.</p>
           </div>
           <div>
@@ -68,10 +68,10 @@ export default function PublicLayout({ children }) {
           </div>
           <div>
             <div className="label-eyebrow mb-3">Kontak</div>
-            <p className="text-sm text-slate-600">Jl. Pesantren No. 1, Bandung<br />info@al-hikmah.id · 0812-0000-0000</p>
+            <p className="text-sm text-slate-600">Tungkaran<br />0812-0000-0000</p>
           </div>
         </div>
-        <div className="border-t border-slate-100 py-4 text-center text-xs text-slate-400">© 2026 Pondok Pesantren Al-Hikmah. Hak cipta dilindungi.</div>
+        <div className="border-t border-slate-100 py-4 text-center text-xs text-slate-400">© 2026 Pondok Pesantren Al-Jauhar Tungkaran. Hak cipta dilindungi.</div>
       </footer>
     </div>
   );

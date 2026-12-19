@@ -138,7 +138,7 @@ export default function Landing() {
           <div className="rounded-3xl bg-emerald-700 text-white p-10 md:p-14 grid md:grid-cols-2 gap-8 items-center relative overflow-hidden">
             <div>
               <div className="text-xs uppercase tracking-[0.2em] text-emerald-200 font-semibold">Pendaftaran Santri Baru</div>
-              <h3 className="font-display text-3xl md:text-4xl font-bold mt-3">Bergabung di Pondok Pesantren Al-Hikmah</h3>
+              <h3 className="font-display text-3xl md:text-4xl font-bold mt-3">Bergabung di Pondok Pesantren Al-Jauhar Tungkaran</h3>
               <p className="text-emerald-100 mt-3">Formulir online, tanpa antri. Tim kami akan menghubungi Anda untuk proses selanjutnya.</p>
             </div>
             <div className="flex md:justify-end">

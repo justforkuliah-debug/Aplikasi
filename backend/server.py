@@ -354,7 +354,7 @@ async def register(body: RegisterIn):
         "expires_at": (now_utc() + timedelta(minutes=10)).isoformat(),
         "created_at": now_utc().isoformat(),
     })
-    wa_res = send_whatsapp(body.no_hp, f"Assalamu'alaikum {body.nama},\n\nKode OTP Portal Pesantren Al-Hikmah Anda: *{otp}*\nBerlaku 10 menit.\n\nJangan bagikan kode ini kepada siapapun.")
+    wa_res = send_whatsapp(body.no_hp, f"Assalamu'alaikum {body.nama},\n\nKode OTP Portal Pesantren Al-Jauhar Tungkaran Anda: *{otp}*\nBerlaku 10 menit.\n\nJangan bagikan kode ini kepada siapapun.")
     return {
         "message": "Registrasi berhasil. Silakan verifikasi OTP." if wa_res["sent"] else OTP_NOT_SENT_MSG,
         "email": email,
@@ -407,7 +407,7 @@ async def resend_otp(body: dict):
         "expires_at": (now_utc() + timedelta(minutes=10)).isoformat(),
         "created_at": now_utc().isoformat(),
     })
-    wa_res = send_whatsapp(user.get("no_hp", ""), f"Kode OTP Portal Pesantren Al-Hikmah: *{otp}* (berlaku 10 menit)")
+    wa_res = send_whatsapp(user.get("no_hp", ""), f"Kode OTP Portal Pesantren Al-Jauhar Tungkaran: *{otp}* (berlaku 10 menit)")
     return {"message": "OTP dikirim ulang" if wa_res["sent"] else OTP_NOT_SENT_MSG, "otp_terkirim_via_wa": wa_res["sent"]}
 
 @api.post("/auth/login")
@@ -619,7 +619,7 @@ async def upload_nilai(file: UploadFile = File(...), user: dict = Depends(requir
             anak_names = [s["nama"] for s in santri_docs if s["id"] in wali.get("linked_santri_ids", [])]
             if not anak_names:
                 continue
-            msg = f"Assalamu'alaikum {wali['nama']},\n\nNilai baru telah dirilis untuk: {', '.join(anak_names)}.\nSilakan cek Portal Pesantren Al-Hikmah untuk detail.\n\nBarakallah."
+            msg = f"Assalamu'alaikum {wali['nama']},\n\nNilai baru telah dirilis untuk: {', '.join(anak_names)}.\nSilakan cek Portal Pesantren Al-Jauhar Tungkaran untuk detail.\n\nBarakallah."
             r = send_whatsapp(wali.get("no_hp", ""), msg)
             if r["sent"]:
                 notif_sent += 1
@@ -653,8 +653,8 @@ async def _build_rapor_pdf(santri_id: str) -> Optional[bytes]:
     sub_style = ParagraphStyle('s', parent=styles['Normal'], textColor=colors.HexColor('#64748B'), fontSize=10, spaceAfter=12)
     label_style = ParagraphStyle('l', parent=styles['Normal'], fontSize=9, textColor=colors.HexColor('#64748B'))
     story = []
-    story.append(Paragraph("PONDOK PESANTREN AL-HIKMAH", title_style))
-    story.append(Paragraph("Rapor Nilai Semester · Portal Pesantren Al-Hikmah", sub_style))
+    story.append(Paragraph("PONDOK PESANTREN AL-JAUHAR TUNGKARAN", title_style))
+    story.append(Paragraph("Rapor Nilai Semester · Portal Pesantren Al-Jauhar Tungkaran", sub_style))
 
     # Photo (if any)
     photo_cell = ""
@@ -766,7 +766,7 @@ async def _build_rapor_pdf(santri_id: str) -> Optional[bytes]:
         story.append(Spacer(1, 0.5*cm))
 
     story.append(Spacer(1, 1*cm))
-    story.append(Paragraph("<i>Dokumen ini digenerate otomatis oleh Portal Pesantren Al-Hikmah.<br/>Barakallahu fiikum.</i>", label_style))
+    story.append(Paragraph("<i>Dokumen ini digenerate otomatis oleh Portal Pesantren Al-Jauhar Tungkaran.<br/>Barakallahu fiikum.</i>", label_style))
     doc.build(story)
     buf.seek(0)
     return buf.read()
@@ -830,7 +830,7 @@ async def broadcast_rapor(_: dict = Depends(require_roles("admin"))):
             santri = await db.santri.find_one({"id": sid}, {"_id": 0})
             if not santri:
                 continue
-            body = f"Assalamu'alaikum {wali['nama']},\n\nBerikut rapor semester untuk {santri['nama']} ({santri['nis']}).\nBarakallahu fiikum,\nPondok Pesantren Al-Hikmah."
+            body = f"Assalamu'alaikum {wali['nama']},\n\nBerikut rapor semester untuk {santri['nama']} ({santri['nis']}).\nBarakallahu fiikum,\nPondok Pesantren Al-Jauhar Tungkaran."
             r = send_whatsapp(wali.get("no_hp", ""), body, media_url=url)
             total_pesan += 1
             if r["sent"]:
@@ -985,7 +985,7 @@ async def create_berita(body: BeritaIn, user: dict = Depends(require_roles("admi
         walis = await db.users.find({"role": "wali"}, {"_id": 0}).to_list(5000)
         broadcast_stats["total_wali"] = len(walis)
         for wali in walis:
-            msg = f"Assalamu'alaikum {wali['nama']},\n\n📢 *Kabar baru dari Al-Hikmah:*\n_{body.judul}_\n\n{body.ringkasan}\n\nBaca selengkapnya di portal pesantren."
+            msg = f"Assalamu'alaikum {wali['nama']},\n\n📢 *Kabar baru dari Al-Jauhar:*\n_{body.judul}_\n\n{body.ringkasan}\n\nBaca selengkapnya di portal pesantren."
             r = send_whatsapp(wali.get("no_hp", ""), msg)
             if r["sent"]:
                 broadcast_stats["wa_terkirim"] += 1
@@ -1335,6 +1335,30 @@ app.add_middleware(
 )
 
 # ---------- Seed ----------
+BRAND_RULES = [("PONDOK PESANTREN AL-HIKMAH", "PONDOK PESANTREN AL-JAUHAR TUNGKARAN"),
+               ("Pesantren Al-Hikmah", "Pesantren Al-Jauhar Tungkaran"), ("Al-Hikmah", "Al-Jauhar")]
+BRAND_FIELDS = {"lembaga": ["nama", "deskripsi"], "berita": ["judul", "ringkasan", "konten"],
+                "kegiatan": ["judul", "deskripsi", "lokasi"], "users": ["nama"]}
+
+async def migrate_brand_name():
+    if await db.app_config.find_one({"_id": "brand_aljauhar_v1"}):
+        return
+    for coll, fields in BRAND_FIELDS.items():
+        async for doc in db[coll].find({"$or": [{f: {"$regex": "Al-Hikmah", "$options": "i"}} for f in fields]}):
+            upd = {}
+            for f in fields:
+                v = doc.get(f)
+                if isinstance(v, str):
+                    nv = v
+                    for a, b in BRAND_RULES:
+                        nv = nv.replace(a, b)
+                    if nv != v:
+                        upd[f] = nv
+            if upd:
+                await db[coll].update_one({"_id": doc["_id"]}, {"$set": upd})
+    await db.app_config.insert_one({"_id": "brand_aljauhar_v1", "done_at": now_utc().isoformat()})
+    logger.info("Nama pondok diperbarui ke Al-Jauhar Tungkaran")
+
 async def _ensure_seed_account(email: str, env_key: str, weak_default: str, fields: dict) -> bool:
     """Create/rotate a seeded account; never leave it with a weak or published password."""
     pw = os.environ.get(env_key, "")
@@ -1379,15 +1403,15 @@ async def seed():
     if not lembaga:
         lid = str(uuid.uuid4())
         lembaga = {
-            "id": lid, "nama": "Pesantren Al-Hikmah - SMP", "kode": lembaga_kode,
-            "deskripsi": "Jenjang menengah pertama Pondok Pesantren Al-Hikmah",
+            "id": lid, "nama": "Pesantren Al-Jauhar Tungkaran - SMP", "kode": lembaga_kode,
+            "deskripsi": "Jenjang menengah pertama Pondok Pesantren Al-Jauhar Tungkaran",
             "created_at": now_utc().isoformat(),
         }
         await db.lembaga.insert_one(lembaga)
 
     lembaga_email = os.environ["LEMBAGA_EMAIL"].lower()
     await _ensure_seed_account(lembaga_email, "LEMBAGA_PASSWORD", "lembaga123",
-                               {"nama": "Operator Al-Hikmah SMP", "no_hp": "081200000001", "role": "lembaga", "lembaga_id": lembaga["id"]})
+                               {"nama": "Operator Al-Jauhar SMP", "no_hp": "081200000001", "role": "lembaga", "lembaga_id": lembaga["id"]})
 
     # Santri (2 anak)
     santri_samples = [
@@ -1441,8 +1465,8 @@ async def seed():
     # Berita seed (upsert by judul so new HTML content replaces old text)
     seed_berita = [
         ("Pembukaan Tahun Ajaran Baru 1446 H",
-         "Pondok Pesantren Al-Hikmah resmi membuka tahun ajaran baru dengan tema 'Generasi Qurani Berakhlak Mulia'.",
-         "<p><em>Bismillahirrahmanirrahim.</em> Pondok Pesantren Al-Hikmah dengan penuh syukur membuka tahun ajaran baru 1446 H.</p><p>Acara pembukaan dihadiri seluruh <strong>asatidz</strong> dan <strong>santri</strong>. Tahun ini kami menyambut <strong>320 santri baru</strong> di berbagai jenjang.</p><h3>Agenda Tahun Ini</h3><ul><li>Peningkatan program tahfizh</li><li>Kelas literasi digital untuk santri</li><li>Kegiatan pengabdian masyarakat</li></ul>",
+         "Pondok Pesantren Al-Jauhar Tungkaran resmi membuka tahun ajaran baru dengan tema 'Generasi Qurani Berakhlak Mulia'.",
+         "<p><em>Bismillahirrahmanirrahim.</em> Pondok Pesantren Al-Jauhar Tungkaran dengan penuh syukur membuka tahun ajaran baru 1446 H.</p><p>Acara pembukaan dihadiri seluruh <strong>asatidz</strong> dan <strong>santri</strong>. Tahun ini kami menyambut <strong>320 santri baru</strong> di berbagai jenjang.</p><h3>Agenda Tahun Ini</h3><ul><li>Peningkatan program tahfizh</li><li>Kelas literasi digital untuk santri</li><li>Kegiatan pengabdian masyarakat</li></ul>",
          "https://images.unsplash.com/photo-1512970648279-ff3398568f77?w=1200"),
         ("Pengumuman Jadwal Ujian Semester Ganjil",
          "Jadwal ujian semester ganjil tahun ajaran 2024/2025 telah dirilis. Mohon perhatian seluruh wali santri.",
@@ -1470,7 +1494,7 @@ async def seed():
         ("Ujian Semester Ganjil", "ujian", (today + timedelta(days=14)).isoformat(), (today + timedelta(days=25)).isoformat(),
          "Ujian akhir semester ganjil untuk seluruh jenjang. Persiapan mulai H-7.", "Aula Utama & Ruang Kelas"),
         ("Khataman Al-Qur'an Akhir Semester", "khataman", (today + timedelta(days=32)).isoformat(), None,
-         "Khataman Al-Qur'an massal seluruh santri tahfizh. Wali dimohon hadir.", "Masjid Al-Hikmah"),
+         "Khataman Al-Qur'an massal seluruh santri tahfizh. Wali dimohon hadir.", "Masjid Al-Jauhar"),
         ("Libur Semester", "libur", (today + timedelta(days=40)).isoformat(), (today + timedelta(days=54)).isoformat(),
          "Libur akhir semester ganjil selama 2 minggu.", "-"),
         ("Rapat Wali Santri", "rapat", (today + timedelta(days=7)).isoformat(), None,
@@ -1496,6 +1520,7 @@ async def startup_event():
         logger.warning(f"Storage init warning: {e}")
     try:
         await seed()
+        await migrate_brand_name()
     except Exception as e:
         logger.error(f"Seed gagal: {e}")
 

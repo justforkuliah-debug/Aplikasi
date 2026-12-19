@@ -36,7 +36,7 @@ export default function Pendaftaran() {
         <div className="max-w-xl mx-auto px-6 py-20 text-center">
           <div className="w-16 h-16 rounded-full bg-emerald-100 grid place-items-center mx-auto"><CheckCircle2 className="w-8 h-8 text-emerald-700" /></div>
           <h1 className="font-display text-3xl font-bold text-slate-900 mt-6">Alhamdulillah!</h1>
-          <p className="text-slate-600 mt-3">Pendaftaran Anda telah kami terima. Tim Pondok Pesantren Al-Hikmah akan menghubungi {f.no_hp_wali} dalam 1×24 jam.</p>
+          <p className="text-slate-600 mt-3">Pendaftaran Anda telah kami terima. Tim Pondok Pesantren Al-Jauhar Tungkaran akan menghubungi {f.no_hp_wali} dalam 1×24 jam.</p>
         </div>
       </PublicLayout>
     );

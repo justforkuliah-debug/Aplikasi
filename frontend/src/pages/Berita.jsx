@@ -14,7 +14,7 @@ export default function Berita() {
       <section className="max-w-7xl mx-auto px-6 py-16">
         <div className="label-eyebrow mb-2">Kabar Pesantren</div>
         <h1 className="font-display text-4xl md:text-5xl font-bold text-slate-900">Berita & Pengumuman</h1>
-        <p className="text-slate-600 mt-3 max-w-2xl">Ikuti perkembangan terbaru kegiatan, prestasi santri, dan pengumuman resmi dari Pondok Pesantren Al-Hikmah.</p>
+        <p className="text-slate-600 mt-3 max-w-2xl">Ikuti perkembangan terbaru kegiatan, prestasi santri, dan pengumuman resmi dari Pondok Pesantren Al-Jauhar Tungkaran.</p>
 
         <div className="mt-12 grid md:grid-cols-2 lg:grid-cols-3 gap-6">
           {loading ? <div className="text-slate-500">Memuat...</div> : items.map((b) => (
