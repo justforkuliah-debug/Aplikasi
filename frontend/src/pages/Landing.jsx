@@ -61,13 +61,12 @@ export default function Landing() {
                   </div>
                 </div>
                 <ol className="space-y-2 text-sm text-slate-600 list-decimal pl-5">
-                  <li>Daftar akun wali dan verifikasi lewat WhatsApp.</li>
-                  <li>Minta <b>Kode Tautan</b> sekali pakai dari pihak pesantren.</li>
-                  <li>Masukkan kode di dashboard untuk menautkan anak Anda.</li>
+                  <li>Akun wali dibuatkan oleh pihak pondok (KMI) dan langsung terhubung ke anak Anda.</li>
+                  <li>Masuk dengan nomor HP Anda atau NIS anak, plus kata sandi.</li>
+                  <li>Pantau nilai, sikap, bahasa, dan Tabsis anak dari HP.</li>
                 </ol>
                 <div className="mt-5 flex gap-2 flex-wrap">
-                  <Link to="/register"><Button data-testid="landing-register-btn" className="bg-emerald-700 hover:bg-emerald-800 rounded-full">Daftar Wali</Button></Link>
-                  <Link to="/login"><Button data-testid="landing-login-btn" variant="outline" className="rounded-full">Masuk</Button></Link>
+                  <Link to="/login"><Button data-testid="landing-login-btn" className="bg-emerald-700 hover:bg-emerald-800 rounded-full">Masuk Portal</Button></Link>
                 </div>
               </CardContent>
             </Card>

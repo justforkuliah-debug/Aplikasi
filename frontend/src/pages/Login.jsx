@@ -13,7 +13,7 @@ import { LogIn } from "lucide-react";
 export default function Login() {
   const nav = useNavigate();
   const { login } = useAuth();
-  const [email, setEmail] = useState("");
+  const [identifier, setIdentifier] = useState("");
   const [password, setPassword] = useState("");
   const [loading, setLoading] = useState(false);
 
@@ -21,13 +21,7 @@ export default function Login() {
     e.preventDefault();
     setLoading(true);
     try {
-      const { data } = await api.post("/auth/login", { email, password });
-      if (data.requires_otp) {
-        if (data.otp_terkirim_via_wa) toast.info("Kode OTP telah dikirim ke WhatsApp Anda");
-        else toast.warning(data.message);
-        nav(`/verifikasi-otp?email=${encodeURIComponent(data.email)}`);
-        return;
-      }
+      const { data } = await api.post("/auth/login", { identifier, password });
       await login(data.token);
       toast.success("Selamat datang kembali");
       nav("/dashboard");
@@ -41,14 +35,14 @@ export default function Login() {
         <div className="text-center mb-8">
           <div className="w-14 h-14 rounded-2xl bg-emerald-700 grid place-items-center mx-auto text-white"><LogIn className="w-6 h-6"/></div>
           <h1 className="font-display text-3xl font-bold text-slate-900 mt-5">Masuk ke Portal</h1>
-          <p className="text-sm text-slate-500 mt-2">Admin, Lembaga, atau Wali Santri</p>
+          <p className="text-sm text-slate-500 mt-2">KMI, Pengasuhan, Yayasan, Bahasa, atau Wali Santri</p>
         </div>
         <Card className="rounded-2xl">
           <CardContent className="p-6">
             <form onSubmit={submit} className="space-y-4">
               <div className="space-y-1.5">
-                <Label>Email</Label>
-                <Input data-testid="login-email" type="email" required value={email} onChange={(e) => setEmail(e.target.value)} placeholder="anda@email.com" />
+                <Label>Email / No. HP / NIS Anak</Label>
+                <Input data-testid="login-email" required value={identifier} onChange={(e) => setIdentifier(e.target.value)} placeholder="Staf: email · Wali: nomor HP atau NIS anak" />
               </div>
               <div className="space-y-1.5">
                 <Label>Kata Sandi</Label>
@@ -57,11 +51,9 @@ export default function Login() {
               <Button data-testid="login-submit" disabled={loading} type="submit" className="w-full bg-emerald-700 hover:bg-emerald-800 rounded-full h-11">
                 {loading ? "Memproses..." : "Masuk"}
               </Button>
-              <Link to="/reset-password" data-testid="login-forgot" className="block text-center text-sm text-emerald-700 font-medium hover:underline">Lupa kata sandi?</Link>
             </form>
-            <p className="text-sm text-slate-500 text-center mt-5">
-              Belum punya akun wali?{" "}
-              <Link to="/register" className="text-emerald-700 font-semibold">Daftar di sini</Link>
+            <p className="text-sm text-slate-500 text-center mt-5" data-testid="login-wali-info">
+              Akun wali santri dibuatkan oleh KMI pondok. Lupa kata sandi? Hubungi KMI untuk reset.
             </p>
           </CardContent>
         </Card>

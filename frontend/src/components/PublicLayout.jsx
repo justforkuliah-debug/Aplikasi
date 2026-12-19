@@ -7,17 +7,19 @@ import { KontakPondok } from "@/components/KontakPondok";
 export default function PublicLayout({ children }) {
   const { user } = useAuth();
   const { pathname } = useLocation();
-  const navItem = (to, label, Icon) => (
+  const navItem = (to, label, Icon, prefix = "nav") => (
     <Link
+      key={`${prefix}-${to}`}
       to={to}
-      data-testid={`nav-${label.toLowerCase()}`}
-      className={`inline-flex items-center gap-2 px-3 py-2 rounded-lg text-sm font-medium transition ${
+      data-testid={`${prefix}-${label.toLowerCase()}`}
+      className={`inline-flex items-center gap-2 px-3 py-2 rounded-lg text-sm font-medium whitespace-nowrap transition-colors ${
         pathname === to ? "text-emerald-800 bg-emerald-50" : "text-slate-600 hover:text-emerald-700 hover:bg-emerald-50/60"
       }`}
     >
       <Icon className="w-4 h-4" /> {label}
     </Link>
   );
+  const links = [["/", "Beranda", BookOpen], ["/profil", "Profil", Landmark], ["/berita", "Berita", Newspaper], ["/kalender", "Kalender", Calendar], ["/pendaftaran", "Pendaftaran", ScrollText]];
 
   return (
     <div className="min-h-screen flex flex-col bg-slate-50">
@@ -31,23 +33,21 @@ export default function PublicLayout({ children }) {
             </div>
           </Link>
           <nav className="hidden md:flex items-center gap-1">
-            {navItem("/", "Beranda", BookOpen)}
-            {navItem("/profil", "Profil", Landmark)}
-            {navItem("/berita", "Berita", Newspaper)}
-            {navItem("/kalender", "Kalender", Calendar)}
-            {navItem("/pendaftaran", "Pendaftaran", ScrollText)}
+            {links.map(([to, label, Icon]) => navItem(to, label, Icon))}
           </nav>
           <div className="flex items-center gap-2">
             {user ? (
               <Link to="/dashboard"><Button data-testid="nav-dashboard-btn" className="bg-emerald-700 hover:bg-emerald-800 rounded-full">Dashboard</Button></Link>
             ) : (
               <>
-                <Link to="/login" className="hidden sm:block"><Button variant="ghost" data-testid="nav-login-btn"><LogIn className="w-4 h-4 mr-1" /> Masuk</Button></Link>
-                <Link to="/register"><Button data-testid="nav-register-btn" className="bg-emerald-700 hover:bg-emerald-800 rounded-full">Daftar Wali</Button></Link>
+                <Link to="/login"><Button data-testid="nav-login-btn" className="bg-emerald-700 hover:bg-emerald-800 rounded-full"><LogIn className="w-4 h-4 mr-1" /> Masuk Portal</Button></Link>
               </>
             )}
           </div>
         </div>
+        <nav className="md:hidden flex gap-1 overflow-x-auto px-4 pb-2 -mt-1" data-testid="mobile-nav">
+          {links.map(([to, label, Icon]) => navItem(to, label, Icon, "mobile-nav"))}
+        </nav>
       </header>
 
       <main className="flex-1">{children}</main>

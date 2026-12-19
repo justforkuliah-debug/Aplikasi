@@ -89,3 +89,12 @@ Website Sekolah/Pesantren dinamis. Frontend React (Bahasa Indonesia, nuansa Isla
 - ✅ Nama pondok diganti: "Pondok Pesantren Al-Jauhar Tungkaran" (singkat: "Al-Jauhar") di semua halaman, judul tab, rapor PDF, pesan WA. Data lama (lembaga, berita, kegiatan, nama user) diperbarui sekali via `migrate_brand_name` (flag `app_config.brand_aljauhar_v1`). APP_PREFIX storage tetap `pesantren-alhikmah` agar foto/sertifikat lama tetap bisa diakses.
 - ✅ Akun seed yang terkunci (`seed_locked`) dibuka otomatis saat kata sandi kuat diisi. ADMIN_PASSWORD sudah kuat → admin aktif. LEMBAGA_PASSWORD masih terlalu pendek (3 karakter) → akun lembaga tetap terkunci.
 - Kontak footer kini placeholder "Tungkaran · 0812-0000-0000" (alamat/email asli belum diberikan)
+
+### Iterasi 8 (19 Dec 2026)
+- ✅ Profil Pondok: halaman publik `/profil` (sejarah HTML, visi, misi, kontak, galeri + lightbox); data di `app_config._id=profil_pondok` (GET publik / PUT admin), default alamat Jl. Padang Anyar RT.006 RW.000, Desa Tungkaran, Martapura, Banjar, Kalsel; email & WA kosong sampai diisi admin
+- ✅ Galeri: koleksi `galeri`, upload admin via Object Storage (JPG/PNG/WEBP ≤5MB), hapus → token media dikadaluarsakan (URL 410)
+- ✅ Kontak (KontakPondok) di footer semua halaman publik & halaman Pendaftaran; tab "Profil Pondok" di Admin
+- ✅ Logo sementara (frontend/public/logo.png, favicon.png, logo192.png; backend/assets/logo.png di Rapor PDF), header publik & dashboard
+- ✅ Menu navigasi mobile (scroll horizontal) di header publik
+- ✅ iteration_7: backend 11/11 + regresi 28/28, frontend 100%
+- Belum: sanitasi HTML sejarah/berita, validasi format email profil, cek isi file (magic bytes) upload galeri, cache profil publik baru segar setelah reload

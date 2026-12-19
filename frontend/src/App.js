@@ -8,8 +8,6 @@ import BeritaDetail from "@/pages/BeritaDetail";
 import Kalender from "@/pages/Kalender";
 import Pendaftaran from "@/pages/Pendaftaran";
 import Login from "@/pages/Login";
-import Register from "@/pages/Register";
-import VerifyOtp from "@/pages/VerifyOtp";
 import ResetPassword from "@/pages/ResetPassword";
 import DashboardLayout from "@/pages/DashboardLayout";
 
@@ -30,8 +28,7 @@ function AppRoutes() {
       <Route path="/kalender" element={<Kalender />} />
       <Route path="/pendaftaran" element={<Pendaftaran />} />
       <Route path="/login" element={<Login />} />
-      <Route path="/register" element={<Register />} />
-      <Route path="/verifikasi-otp" element={<VerifyOtp />} />
+      <Route path="/register" element={<Navigate to="/login" replace />} />
       <Route path="/reset-password" element={<ResetPassword />} />
       <Route path="/dashboard/*" element={<ProtectedRoute><DashboardLayout /></ProtectedRoute>} />
       <Route path="*" element={<Navigate to="/" replace />} />

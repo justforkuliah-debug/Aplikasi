@@ -15,7 +15,7 @@ const STATUSES = [
   { value: "alpa", label: "Alpa", color: "bg-red-100 text-red-800 border-red-200" },
 ];
 
-export default function AbsensiTab() {
+export default function AbsensiTab({ jenis = "kelas" }) {
   const [santri, setSantri] = useState([]);
   const [tanggal, setTanggal] = useState(new Date().toISOString().slice(0, 10));
   const [semester, setSemester] = useState("Ganjil 2024/2025");
@@ -25,7 +25,7 @@ export default function AbsensiTab() {
 
   const downloadTemplate = () => {
     const token = localStorage.getItem("token");
-    fetch(`${API_BASE}/absensi/template`, { headers: { Authorization: `Bearer ${token}` } })
+    fetch(`${API_BASE}/absensi/template?jenis=${jenis}`, { headers: { Authorization: `Bearer ${token}` } })
       .then((r) => r.blob()).then((b) => {
         const url = URL.createObjectURL(b);
         const a = document.createElement("a"); a.href = url; a.download = "template_absensi.xlsx"; a.click();
@@ -35,7 +35,7 @@ export default function AbsensiTab() {
     const f = e.target.files[0]; if (!f) return;
     const fd = new FormData(); fd.append("file", f);
     try {
-      const { data } = await api.post("/absensi/upload", fd);
+      const { data } = await api.post("/absensi/upload", fd, { params: { jenis } });
       toast.success(`Absensi Excel diproses: ${data.diproses} baris`);
       if (data.errors?.length) toast.warning(`${data.dilewati} baris dilewati`, { description: data.errors.slice(0, 5).join(" · ") + (data.errors.length > 5 ? ` · +${data.errors.length - 5} lainnya` : ""), duration: 10000 });
       setReloadKey((k) => k + 1);
@@ -56,7 +56,7 @@ export default function AbsensiTab() {
   // Load existing absensi for the date
   useEffect(() => {
     if (!tanggal) return;
-    api.get(`/absensi/lembaga/tanggal/${tanggal}`).then((r) => {
+    api.get(`/absensi/lembaga/tanggal/${tanggal}`, { params: { jenis } }).then((r) => {
       const map = {};
       r.data.forEach((a) => { map[a.santri_id] = { status: a.status, catatan: a.catatan || "" }; });
       setRows((prev) => {
@@ -65,7 +65,7 @@ export default function AbsensiTab() {
         return merged;
       });
     }).catch(() => {});
-  }, [tanggal, reloadKey]);
+  }, [tanggal, reloadKey, jenis]);
 
   const setStatus = (id, status) => setRows((prev) => ({ ...prev, [id]: { ...prev[id], status } }));
   const setCatatan = (id, catatan) => setRows((prev) => ({ ...prev, [id]: { ...prev[id], catatan } }));
@@ -83,7 +83,7 @@ export default function AbsensiTab() {
         tanggal, semester,
         rows: santri.map((s) => ({ santri_id: s.id, status: rows[s.id]?.status || "hadir", catatan: rows[s.id]?.catatan || "" })),
       };
-      const { data } = await api.post("/absensi/batch", payload);
+      const { data } = await api.post("/absensi/batch", payload, { params: { jenis } });
       toast.success(`Absensi tersimpan · ${data.diproses} baris`);
     } catch (err) { toast.error(formatErr(err)); }
     finally { setSaving(false); }

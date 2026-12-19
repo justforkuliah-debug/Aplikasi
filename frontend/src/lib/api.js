@@ -18,3 +18,10 @@ export function formatErr(err) {
   if (Array.isArray(d)) return d.map((e) => e?.msg || JSON.stringify(e)).join(", ");
   return JSON.stringify(d);
 }
+
+export async function downloadFile(path, filename) {
+  const { data } = await api.get(path, { responseType: "blob" });
+  const url = URL.createObjectURL(data);
+  const a = document.createElement("a"); a.href = url; a.download = filename; a.click();
+  URL.revokeObjectURL(url);
+}

@@ -17,6 +17,7 @@ import secrets
 import hashlib
 import requests
 import pandas as pd
+from permissions import level, matrix_for, ROLE_LABELS, SANTRI_BASIC_FIELDS
 from fastapi import FastAPI, APIRouter, HTTPException, Depends, Request, UploadFile, File, Form, Response
 from fastapi.responses import StreamingResponse
 from starlette.middleware.cors import CORSMiddleware
@@ -159,7 +160,6 @@ async def _require_otp_request(email: str, kind: str):
         raise HTTPException(429, "Terlalu sering meminta kode OTP. Tunggu 1 menit lalu coba lagi (maks. 5 kali per jam).")
 ACCESS_TTL_MIN = 60 * 24  # 1 day token for simplicity in MVP
 
-Role = Literal["admin", "lembaga", "wali"]
 
 # ---------- Twilio WhatsApp ----------
 TWILIO_SID = os.environ.get("TWILIO_ACCOUNT_SID", "").strip()
@@ -244,14 +244,53 @@ async def get_current_user(request: Request) -> dict:
     user = await db.users.find_one({"id": payload["sub"]})
     if not user:
         raise HTTPException(401, "Pengguna tidak ditemukan")
+    if user.get("aktif") is False:
+        raise HTTPException(401, "Akun dinonaktifkan")
     return clean(user)
 
-def require_roles(*roles: str):
+FORBIDDEN_MSG = "Anda tidak memiliki akses ke modul ini"
+
+def require_perm(module: str, write: bool = False, staff_only: bool = False):
+    """Deny-by-default check against the central PERMISSIONS matrix."""
     async def checker(user: dict = Depends(get_current_user)):
-        if user.get("role") not in roles:
-            raise HTTPException(403, "Akses ditolak untuk peran ini")
+        lv = level(user["role"], module)
+        if lv == "X" or (write and lv != "F") or (staff_only and user["role"] == "wali_santri"):
+            raise HTTPException(403, FORBIDDEN_MSG)
         return user
     return checker
+
+async def linked_santri_ids(user: dict) -> list:
+    if user["role"] != "wali_santri":
+        return []
+    return [lnk["santri_id"] async for lnk in db.wali_santri_link.find({"user_id": user["id"]})]
+
+async def assert_santri_access(user: dict, santri_id: str) -> dict:
+    """Relationship check: wali only reaches linked santri (403); others need an existing santri (404)."""
+    if user["role"] == "wali_santri" and not await db.wali_santri_link.find_one({"user_id": user["id"], "santri_id": santri_id}):
+        raise HTTPException(403, "Anda tidak memiliki akses ke data santri ini")
+    s = await db.santri.find_one({"id": santri_id, "deleted": {"$ne": True}}, {"_id": 0})
+    if not s:
+        raise HTTPException(404, "Santri tidak ditemukan")
+    return s
+
+def santri_view(user: dict, s: dict) -> dict:
+    if level(user["role"], "santri") == "R":
+        return {k: s.get(k, "") for k in SANTRI_BASIC_FIELDS}
+    return {k: v for k, v in s.items() if k not in ("foto_path",)}
+
+async def audit(user: dict, action: str, module: str, target: str, detail: str = ""):
+    await db.audit_logs.insert_one({
+        "id": str(uuid.uuid4()), "user_id": user["id"], "user_nama": user.get("nama", ""), "role": user["role"],
+        "action": action, "module": module, "target": target, "detail": detail, "created_at": now_utc().isoformat(),
+    })
+
+async def notify_walis(santri_id: str, judul: str, pesan: str, jenis: str):
+    ids = [lnk["user_id"] async for lnk in db.wali_santri_link.find({"santri_id": santri_id})]
+    if ids:
+        await db.notifikasi.insert_many([{
+            "id": str(uuid.uuid4()), "user_id": uid, "santri_id": santri_id, "jenis": jenis,
+            "judul": judul, "pesan": pesan, "dibaca": False, "created_at": now_utc().isoformat(),
+        } for uid in ids])
 
 # ---------- Models ----------
 class RegisterIn(BaseModel):
@@ -261,7 +300,7 @@ class RegisterIn(BaseModel):
     password: str
 
 class LoginIn(BaseModel):
-    email: EmailStr
+    identifier: str
     password: str
 
 class VerifyOtpIn(BaseModel):
@@ -271,8 +310,6 @@ class VerifyOtpIn(BaseModel):
 class LembagaCreateIn(BaseModel):
     nama: str
     kode: str
-    email: EmailStr
-    password: str
     deskripsi: Optional[str] = ""
 
 class BeritaIn(BaseModel):
@@ -336,39 +373,6 @@ class TransaksiTabunganIn(BaseModel):
     catatan: Optional[str] = ""
 
 # ---------- Auth Routes ----------
-@api.post("/auth/register")
-async def register(body: RegisterIn):
-    email = body.email.lower().strip()
-    existing = await db.users.find_one({"email": email})
-    if existing:
-        raise HTTPException(400, "Email sudah terdaftar")
-    user = {
-        "id": str(uuid.uuid4()),
-        "nama": body.nama,
-        "email": email,
-        "no_hp": body.no_hp,
-        "password_hash": hash_password(body.password),
-        "role": "wali",
-        "verified": False,
-        "linked_santri_ids": [],
-        "created_at": now_utc().isoformat(),
-    }
-    await db.users.insert_one(user)
-    otp = new_otp()
-    await db.otps.insert_one({
-        "email": email,
-        "otp": otp,
-        "attempts": 0,
-        "expires_at": (now_utc() + timedelta(minutes=10)).isoformat(),
-        "created_at": now_utc().isoformat(),
-    })
-    wa_res = send_whatsapp(body.no_hp, f"Assalamu'alaikum {body.nama},\n\nKode OTP Portal Pesantren Al-Jauhar Tungkaran Anda: *{otp}*\nBerlaku 10 menit.\n\nJangan bagikan kode ini kepada siapapun.")
-    return {
-        "message": "Registrasi berhasil. Silakan verifikasi OTP." if wa_res["sent"] else OTP_NOT_SENT_MSG,
-        "email": email,
-        "otp_terkirim_via_wa": wa_res["sent"],
-    }
-
 OTP_NOT_SENT_MSG = "Kode OTP belum dapat dikirim karena layanan WhatsApp belum aktif. Silakan hubungi pihak pesantren."
 
 async def _check_otp(collection, email: str, otp: str) -> dict:
@@ -387,120 +391,88 @@ async def _check_otp(collection, email: str, otp: str) -> dict:
         raise HTTPException(400, "Kode OTP salah")
     return rec
 
-@api.post("/auth/verify-otp")
-async def verify_otp(body: VerifyOtpIn):
-    email = body.email.lower().strip()
-    await _check_otp(db.otps, email, body.otp)
-    await db.users.update_one({"email": email}, {"$set": {"verified": True}})
-    await db.otps.delete_many({"email": email})
-    user = await db.users.find_one({"email": email})
-    token = create_token(user["id"], user["role"], user["email"])
-    return {"message": "Verifikasi berhasil", "token": token, "user": clean(user)}
-
-@api.post("/auth/resend-otp")
-async def resend_otp(body: dict):
-    email = (body.get("email") or "").lower().strip()
-    if not email:
-        raise HTTPException(400, "Email wajib diisi")
-    user = await db.users.find_one({"email": email})
-    if not user:
-        raise HTTPException(404, "Pengguna tidak ditemukan")
-    await _require_otp_request(email, "verify")
-    otp = new_otp()
-    await db.otps.delete_many({"email": email})
-    await db.otps.insert_one({
-        "email": email,
-        "otp": otp,
-        "attempts": 0,
-        "expires_at": (now_utc() + timedelta(minutes=10)).isoformat(),
-        "created_at": now_utc().isoformat(),
-    })
-    wa_res = send_whatsapp(user.get("no_hp", ""), f"Kode OTP Portal Pesantren Al-Jauhar Tungkaran: *{otp}* (berlaku 10 menit)")
-    return {"message": "OTP dikirim ulang" if wa_res["sent"] else OTP_NOT_SENT_MSG, "otp_terkirim_via_wa": wa_res["sent"]}
+def _norm_hp(no: str) -> str:
+    d = "".join(ch for ch in (no or "") if ch.isdigit())
+    return "0" + d[2:] if d.startswith("62") else d
 
 @api.post("/auth/login")
 async def login(body: LoginIn):
-    email = body.email.lower().strip()
-    user = await db.users.find_one({"email": email})
-    if not user or not verify_password(body.password, user["password_hash"]):
-        raise HTTPException(401, "Email atau kata sandi salah")
-    if user["role"] == "wali" and not user.get("verified", False):
-        if not await _otp_request_allowed(email, "verify"):
-            return {"requires_otp": True, "email": email, "otp_terkirim_via_wa": False,
-                    "message": "Gunakan kode OTP terakhir yang dikirim, atau tunggu 1 menit untuk meminta kode baru."}
-        otp = new_otp()
-        await db.otps.delete_many({"email": email})
-        await db.otps.insert_one({
-            "email": email, "otp": otp, "attempts": 0,
-            "expires_at": (now_utc() + timedelta(minutes=10)).isoformat(),
-            "created_at": now_utc().isoformat(),
-        })
-        wa_res = send_whatsapp(user.get("no_hp", ""), f"Kode OTP masuk Portal Pesantren: *{otp}*")
-        resp = {"requires_otp": True, "email": email, "otp_terkirim_via_wa": wa_res["sent"]}
-        if not wa_res["sent"]:
-            resp["message"] = OTP_NOT_SENT_MSG
-        return resp
-    token = create_token(user["id"], user["role"], user["email"])
-    return {"message": "Login berhasil", "token": token, "user": clean(user)}
+    ident = body.identifier.strip()
+    candidates = []
+    if "@" in ident:
+        u = await db.users.find_one({"email": ident.lower()})
+        candidates = [u] if u else []
+    else:
+        hp = _norm_hp(ident)
+        if hp:
+            candidates = await db.users.find({"role": "wali_santri", "no_hp_norm": hp}).to_list(10)
+        if not candidates:
+            santri = await db.santri.find_one({"nis": ident, "deleted": {"$ne": True}})
+            if santri:
+                ids = [lnk["user_id"] async for lnk in db.wali_santri_link.find({"santri_id": santri["id"]})]
+                candidates = await db.users.find({"id": {"$in": ids}, "role": "wali_santri"}).to_list(10)
+    user = next((u for u in candidates if verify_password(body.password, u.get("password_hash", ""))), None)
+    if not user:
+        raise HTTPException(401, "Akun atau kata sandi salah")
+    if user.get("aktif") is False:
+        raise HTTPException(403, "Akun dinonaktifkan. Hubungi pihak pondok.")
+    token = create_token(user["id"], user["role"], user.get("email", ""))
+    return {"message": "Login berhasil", "token": token, "user": await _me_payload(clean(user))}
+
+async def _me_payload(user: dict) -> dict:
+    user["permissions"] = matrix_for(user["role"])
+    user["role_label"] = ROLE_LABELS.get(user["role"], user["role"])
+    if user["role"] == "wali_santri":
+        ids = await linked_santri_ids(user)
+        user["linked_santri"] = await db.santri.find({"id": {"$in": ids}, "deleted": {"$ne": True}}, {"_id": 0}).to_list(50)
+    return user
 
 @api.get("/auth/me")
 async def me(user: dict = Depends(get_current_user)):
-    # enrich with linked santri info for wali
-    if user["role"] == "wali":
-        ids = user.get("linked_santri_ids", [])
-        santri = await db.santri.find({"id": {"$in": ids}}, {"_id": 0}).to_list(100)
-        user["linked_santri"] = santri
-    return user
+    return await _me_payload(user)
 
-# ---------- Lembaga (Admin) ----------
+# ---------- Lembaga / Jenjang ----------
 @api.get("/lembaga")
 async def list_lembaga(user: dict = Depends(get_current_user)):
-    items = await db.lembaga.find({}, {"_id": 0}).to_list(500)
-    return items
+    return await db.lembaga.find({}, {"_id": 0}).to_list(500)
 
 @api.post("/lembaga")
-async def create_lembaga(body: LembagaCreateIn, _: dict = Depends(require_roles("admin"))):
+async def create_lembaga(body: LembagaCreateIn, user: dict = Depends(require_perm("konten", write=True))):
     if await db.lembaga.find_one({"kode": body.kode}):
-        raise HTTPException(400, "Kode lembaga sudah dipakai")
-    if await db.users.find_one({"email": body.email.lower()}):
-        raise HTTPException(400, "Email sudah terdaftar")
+        raise HTTPException(400, "Kode jenjang sudah dipakai")
     lid = str(uuid.uuid4())
-    await db.lembaga.insert_one({
-        "id": lid, "nama": body.nama, "kode": body.kode,
-        "deskripsi": body.deskripsi or "", "created_at": now_utc().isoformat(),
-    })
-    await db.users.insert_one({
-        "id": str(uuid.uuid4()), "nama": body.nama, "email": body.email.lower(),
-        "no_hp": "", "password_hash": hash_password(body.password),
-        "role": "lembaga", "verified": True, "lembaga_id": lid,
-        "created_at": now_utc().isoformat(),
-    })
-    return {"message": "Lembaga dibuat", "lembaga_id": lid}
+    await db.lembaga.insert_one({"id": lid, "nama": body.nama, "kode": body.kode,
+                                 "deskripsi": body.deskripsi or "", "created_at": now_utc().isoformat()})
+    return {"message": "Jenjang dibuat", "lembaga_id": lid}
 
-# ---------- Santri ----------
+# ---------- Santri (biodata induk / EMIS) ----------
+EMIS_FIELDS = ["nis", "nisn", "nik", "nama", "jenis_kelamin", "tempat_lahir", "tanggal_lahir", "jenjang", "kelas",
+               "asrama", "nama_ayah", "nama_ibu", "no_hp_wali", "alamat"]
+
 @api.get("/santri")
-async def list_santri(user: dict = Depends(get_current_user)):
-    q = {}
-    if user["role"] == "lembaga":
-        q["lembaga_id"] = user.get("lembaga_id")
-    elif user["role"] == "wali":
-        q["id"] = {"$in": user.get("linked_santri_ids", [])}
-    items = await db.santri.find(q, {"_id": 0}).to_list(2000)
-    return items
+async def list_santri(user: dict = Depends(require_perm("santri"))):
+    q = {"deleted": {"$ne": True}}
+    if user["role"] == "wali_santri":
+        q["id"] = {"$in": await linked_santri_ids(user)}
+    items = await db.santri.find(q, {"_id": 0}).sort("nama", 1).to_list(5000)
+    return [santri_view(user, x) for x in items]
 
 @api.get("/santri/template")
-async def santri_template(_: dict = Depends(require_roles("admin"))):
-    df = pd.DataFrame([{
-        "nis": "20240001", "nama": "Contoh Santri", "kode_unik": "SANTRI001",
-        "lembaga_kode": "ALH-SMP", "jenjang": "SMP", "kelas": "7A",
-        "jenis_kelamin": "L", "tanggal_lahir": "2012-05-10", "alamat": "Jl. Contoh No. 1",
-    }])
-    buf = io.BytesIO()
-    df.to_excel(buf, index=False, sheet_name="Santri")
-    buf.seek(0)
-    return StreamingResponse(buf,
-        media_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
-        headers={"Content-Disposition": "attachment; filename=template_santri.xlsx"})
+async def santri_template(_: dict = Depends(require_perm("santri", write=True))):
+    df = pd.DataFrame([{**{f: "" for f in EMIS_FIELDS}, "nis": "20240001", "nama": "Contoh Santri", "lembaga_kode": "ALH-SMP",
+                        "jenjang": "SMP", "kelas": "7A", "asrama": "Asrama Abu Bakar", "jenis_kelamin": "L", "tanggal_lahir": "2012-05-10"}])
+    buf = io.BytesIO(); df.to_excel(buf, index=False, sheet_name="Santri"); buf.seek(0)
+    return StreamingResponse(buf, media_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+                             headers={"Content-Disposition": "attachment; filename=template_santri.xlsx"})
+
+@api.get("/santri/export-emis")
+async def export_emis(user: dict = Depends(require_perm("akademik", write=True))):
+    items = await db.santri.find({"deleted": {"$ne": True}}, {"_id": 0}).sort("nama", 1).to_list(5000)
+    df = pd.DataFrame([{f.upper(): x.get(f, "") for f in EMIS_FIELDS} for x in items] or [{f.upper(): "" for f in EMIS_FIELDS}])
+    buf = io.BytesIO(); df.to_excel(buf, index=False, sheet_name="EMIS"); buf.seek(0)
+    await audit(user, "export", "santri", "emis", f"{len(items)} santri")
+    return StreamingResponse(buf, media_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+                             headers={"Content-Disposition": "attachment; filename=data_emis_santri.xlsx"})
 
 def _read_excel_str(content: bytes) -> "pd.DataFrame":
     df = pd.read_excel(io.BytesIO(content), dtype=str).fillna("")
@@ -509,144 +481,135 @@ def _read_excel_str(content: bytes) -> "pd.DataFrame":
         df["nis"] = df["nis"].str.strip().str.replace(r"\.0$", "", regex=True)
     return df
 
+async def _upsert_santri(data: dict, lembaga: Optional[dict]) -> str:
+    data = {k: str(v).strip() for k, v in data.items() if k in EMIS_FIELDS}
+    if lembaga:
+        data["lembaga_id"], data["lembaga_nama"] = lembaga["id"], lembaga["nama"]
+    data["updated_at"] = now_utc().isoformat()
+    existing = await db.santri.find_one({"nis": data["nis"]})
+    if existing:
+        await db.santri.update_one({"nis": data["nis"]}, {"$set": {**data, "deleted": False}})
+        return "updated"
+    await db.santri.insert_one({**data, "id": str(uuid.uuid4()), "kode_unik": f"S{data['nis']}", "created_at": now_utc().isoformat()})
+    return "inserted"
+
 @api.post("/santri/upload")
-async def upload_santri(file: UploadFile = File(...), _: dict = Depends(require_roles("admin"))):
-    content = await file.read()
+async def upload_santri(file: UploadFile = File(...), user: dict = Depends(require_perm("santri", write=True))):
     try:
-        df = _read_excel_str(content)
+        df = _read_excel_str(await file.read())
     except Exception as e:
         raise HTTPException(400, f"File Excel tidak valid: {e}")
-    required = {"nis", "nama", "kode_unik", "lembaga_kode", "jenjang"}
-    if not required.issubset(set(df.columns.str.lower())):
-        raise HTTPException(400, f"Kolom wajib: {', '.join(required)}")
-    df.columns = df.columns.str.lower()
-    inserted, updated, errors = 0, 0, []
+    if not {"nis", "nama"}.issubset(set(df.columns)):
+        raise HTTPException(400, "Kolom wajib: nis, nama")
+    counts, errors = {"inserted": 0, "updated": 0}, []
     for idx, row in df.iterrows():
-        nis = str(row.get("nis", "")).strip()
-        if not nis:
-            errors.append(f"Baris {idx+2}: NIS kosong")
+        if not row.get("nis") or not row.get("nama"):
+            errors.append(f"Baris {idx+2}: NIS/nama kosong")
             continue
-        lembaga = await db.lembaga.find_one({"kode": str(row.get("lembaga_kode", "")).strip()})
-        if not lembaga:
-            errors.append(f"Baris {idx+2}: Lembaga {row.get('lembaga_kode')} tidak ditemukan")
-            continue
-        data = {
-            "nis": nis,
-            "nama": str(row.get("nama", "")).strip(),
-            "kode_unik": str(row.get("kode_unik", "")).strip(),
-            "lembaga_id": lembaga["id"],
-            "lembaga_nama": lembaga["nama"],
-            "jenjang": str(row.get("jenjang", "")).strip(),
-            "kelas": str(row.get("kelas", "")).strip(),
-            "jenis_kelamin": str(row.get("jenis_kelamin", "")).strip(),
-            "tanggal_lahir": str(row.get("tanggal_lahir", "")).strip(),
-            "alamat": str(row.get("alamat", "")).strip(),
-            "updated_at": now_utc().isoformat(),
-        }
-        existing = await db.santri.find_one({"nis": nis})
-        if existing:
-            await db.santri.update_one({"nis": nis}, {"$set": data})
-            updated += 1
-        else:
-            data["id"] = str(uuid.uuid4())
-            data["created_at"] = now_utc().isoformat()
-            await db.santri.insert_one(data)
-            inserted += 1
-    return {"message": "Sinkronisasi selesai", "inserted": inserted, "updated": updated, "errors": errors}
+        lembaga = await db.lembaga.find_one({"kode": row.get("lembaga_kode", "")}) if row.get("lembaga_kode") else None
+        counts[await _upsert_santri(dict(row), lembaga)] += 1
+    await audit(user, "import", "santri", "excel", f"{counts['inserted']} baru, {counts['updated']} diperbarui")
+    return {"message": "Sinkronisasi selesai", **counts, "errors": errors}
+
+class SantriIn(BaseModel):
+    nis: str
+    nama: str
+    nisn: str = ""
+    nik: str = ""
+    jenis_kelamin: Literal["L", "P"] = "L"
+    tempat_lahir: str = ""
+    tanggal_lahir: str = ""
+    jenjang: str = ""
+    kelas: str = ""
+    asrama: str = ""
+    nama_ayah: str = ""
+    nama_ibu: str = ""
+    no_hp_wali: str = ""
+    alamat: str = ""
+    lembaga_id: Optional[str] = None
+
+@api.post("/santri")
+async def create_santri(body: SantriIn, user: dict = Depends(require_perm("santri", write=True))):
+    if await db.santri.find_one({"nis": body.nis.strip(), "deleted": {"$ne": True}}):
+        raise HTTPException(400, "NIS sudah terdaftar")
+    lembaga = await db.lembaga.find_one({"id": body.lembaga_id}) if body.lembaga_id else None
+    await _upsert_santri(body.model_dump(), lembaga)
+    s = await db.santri.find_one({"nis": body.nis.strip()}, {"_id": 0})
+    await audit(user, "create", "santri", s["id"], f"{s['nama']} ({s['nis']})")
+    return s
+
+@api.put("/santri/{santri_id}")
+async def update_santri(santri_id: str, body: SantriIn, user: dict = Depends(require_perm("santri", write=True))):
+    old = await assert_santri_access(user, santri_id)
+    data = {k: str(v).strip() for k, v in body.model_dump().items() if k in EMIS_FIELDS}
+    if data["nis"] != old["nis"] and await db.santri.find_one({"nis": data["nis"]}):
+        raise HTTPException(400, "NIS sudah dipakai santri lain")
+    if body.lembaga_id:
+        lembaga = await db.lembaga.find_one({"id": body.lembaga_id})
+        if lembaga:
+            data["lembaga_id"], data["lembaga_nama"] = lembaga["id"], lembaga["nama"]
+    changed = [k for k in data if str(old.get(k, "")) != data[k]]
+    await db.santri.update_one({"id": santri_id}, {"$set": {**data, "updated_at": now_utc().isoformat()}})
+    await audit(user, "update", "santri", santri_id, f"{old['nama']}: ubah {', '.join(changed) or '-'}")
+    return await db.santri.find_one({"id": santri_id}, {"_id": 0})
+
+@api.delete("/santri/{santri_id}")
+async def delete_santri(santri_id: str, user: dict = Depends(require_perm("santri", write=True))):
+    s = await assert_santri_access(user, santri_id)
+    await db.santri.update_one({"id": santri_id}, {"$set": {"deleted": True, "deleted_at": now_utc().isoformat()}})
+    await audit(user, "delete", "santri", santri_id, f"{s['nama']} ({s['nis']})")
+    return {"message": "Santri dihapus"}
 
 # ---------- Nilai ----------
 @api.get("/nilai/template")
-async def nilai_template(user: dict = Depends(require_roles("lembaga"))):
-    santri_list = await db.santri.find({"lembaga_id": user["lembaga_id"]}, {"_id": 0}).to_list(1000)
-    rows = []
-    for s in santri_list[:3] or [{"nis": "20240001", "nama": "Contoh"}]:
-        rows.append({
-            "nis": s.get("nis", ""), "nama": s.get("nama", ""),
-            "semester": "Ganjil 2024/2025", "mata_pelajaran": "Bahasa Arab",
-            "nilai_tugas": 85, "nilai_uts": 80, "nilai_uas": 88, "nilai_akhir": 84,
-        })
-    df = pd.DataFrame(rows)
-    buf = io.BytesIO()
-    df.to_excel(buf, index=False, sheet_name="Nilai")
-    buf.seek(0)
-    return StreamingResponse(buf,
-        media_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
-        headers={"Content-Disposition": "attachment; filename=template_nilai.xlsx"})
+async def nilai_template(user: dict = Depends(require_perm("akademik", write=True))):
+    santri_list = await db.santri.find({"deleted": {"$ne": True}}, {"_id": 0}).to_list(3)
+    rows = [{"nis": x.get("nis", ""), "nama": x.get("nama", ""), "semester": "Ganjil 2026/2027", "mata_pelajaran": "Bahasa Arab",
+             "nilai_tugas": 85, "nilai_uts": 80, "nilai_uas": 88, "nilai_akhir": 84} for x in santri_list or [{"nis": "20240001", "nama": "Contoh"}]]
+    buf = io.BytesIO(); pd.DataFrame(rows).to_excel(buf, index=False, sheet_name="Nilai"); buf.seek(0)
+    return StreamingResponse(buf, media_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+                             headers={"Content-Disposition": "attachment; filename=template_nilai.xlsx"})
 
 @api.post("/nilai/upload")
-async def upload_nilai(file: UploadFile = File(...), user: dict = Depends(require_roles("lembaga"))):
-    content = await file.read()
+async def upload_nilai(file: UploadFile = File(...), user: dict = Depends(require_perm("akademik", write=True))):
     try:
-        df = _read_excel_str(content)
+        df = _read_excel_str(await file.read())
     except Exception as e:
         raise HTTPException(400, f"File Excel tidak valid: {e}")
-    df.columns = df.columns.str.lower()
     required = {"nis", "semester", "mata_pelajaran", "nilai_akhir"}
     if not required.issubset(set(df.columns)):
         raise HTTPException(400, f"Kolom wajib: {', '.join(required)}")
-    inserted, errors, skipped_other_lembaga = 0, [], 0
+    inserted, errors, touched = 0, [], {}
     for idx, row in df.iterrows():
         nis = str(row.get("nis", "")).strip()
-        santri = await db.santri.find_one({"nis": nis})
+        santri = await db.santri.find_one({"nis": nis, "deleted": {"$ne": True}})
         if not santri:
             errors.append(f"Baris {idx+2}: NIS {nis} tidak ditemukan")
             continue
-        # VALIDASI GANDA - lembaga hanya boleh input nilai untuk santri lembaganya
-        if santri["lembaga_id"] != user["lembaga_id"]:
-            skipped_other_lembaga += 1
-            errors.append(f"Baris {idx+2}: NIS {nis} bukan santri lembaga Anda")
+        try:
+            nilai = {
+                "id": str(uuid.uuid4()), "santri_id": santri["id"], "nis": nis,
+                "semester": str(row.get("semester", "")).strip(),
+                "mata_pelajaran": str(row.get("mata_pelajaran", "")).strip(),
+                **{k: float(row.get(k, 0) or 0) for k in ("nilai_tugas", "nilai_uts", "nilai_uas", "nilai_akhir")},
+                "created_at": now_utc().isoformat(),
+            }
+        except ValueError:
+            errors.append(f"Baris {idx+2}: nilai harus angka")
             continue
-        nilai = {
-            "id": str(uuid.uuid4()),
-            "santri_id": santri["id"],
-            "nis": nis,
-            "lembaga_id": user["lembaga_id"],
-            "semester": str(row.get("semester", "")).strip(),
-            "mata_pelajaran": str(row.get("mata_pelajaran", "")).strip(),
-            "nilai_tugas": float(row.get("nilai_tugas", 0) or 0),
-            "nilai_uts": float(row.get("nilai_uts", 0) or 0),
-            "nilai_uas": float(row.get("nilai_uas", 0) or 0),
-            "nilai_akhir": float(row.get("nilai_akhir", 0) or 0),
-            "created_at": now_utc().isoformat(),
-        }
-        # upsert by (santri_id, semester, mata_pelajaran)
-        await db.nilai.update_one(
-            {"santri_id": nilai["santri_id"], "semester": nilai["semester"], "mata_pelajaran": nilai["mata_pelajaran"]},
-            {"$set": nilai}, upsert=True,
-        )
+        await db.nilai.update_one({"santri_id": santri["id"], "semester": nilai["semester"], "mata_pelajaran": nilai["mata_pelajaran"]},
+                                  {"$set": nilai}, upsert=True)
         inserted += 1
-
-    # Notifikasi WA ke wali (async best-effort)
-    santri_ids_updated = list({str(r.get("nis", "")).strip() for _, r in df.iterrows()})
-    notif_sent = 0
-    if santri_ids_updated:
-        santri_docs = await db.santri.find({"nis": {"$in": santri_ids_updated}, "lembaga_id": user["lembaga_id"]}, {"_id": 0}).to_list(500)
-        santri_id_list = [s["id"] for s in santri_docs]
-        walis = await db.users.find({"role": "wali", "linked_santri_ids": {"$in": santri_id_list}}, {"_id": 0}).to_list(500)
-        for wali in walis:
-            anak_names = [s["nama"] for s in santri_docs if s["id"] in wali.get("linked_santri_ids", [])]
-            if not anak_names:
-                continue
-            msg = f"Assalamu'alaikum {wali['nama']},\n\nNilai baru telah dirilis untuk: {', '.join(anak_names)}.\nSilakan cek Portal Pesantren Al-Jauhar Tungkaran untuk detail.\n\nBarakallah."
-            r = send_whatsapp(wali.get("no_hp", ""), msg)
-            if r["sent"]:
-                notif_sent += 1
-    return {"message": "Upload nilai selesai", "diproses": inserted, "ditolak_lembaga_lain": skipped_other_lembaga, "errors": errors, "notifikasi_wa_terkirim": notif_sent}
+        touched[santri["id"]] = nilai["semester"]
+    for sid, sem in touched.items():
+        await notify_walis(sid, "Nilai & rapor baru", f"Nilai semester {sem} telah dirilis. Rapor terbaru bisa diunduh.", "rapor")
+    return {"message": "Upload nilai selesai", "diproses": inserted, "errors": errors, "notifikasi": len(touched)}
 
 @api.get("/nilai/santri/{santri_id}")
-async def get_nilai_santri(santri_id: str, user: dict = Depends(get_current_user)):
-    # SECURITY: double validation - wali can only see their linked children
-    if user["role"] == "wali":
-        if santri_id not in user.get("linked_santri_ids", []):
-            raise HTTPException(403, "Anda tidak memiliki akses ke data santri ini")
-    elif user["role"] == "lembaga":
-        santri = await db.santri.find_one({"id": santri_id})
-        if not santri or santri.get("lembaga_id") != user.get("lembaga_id"):
-            raise HTTPException(403, "Santri bukan milik lembaga Anda")
-    # admin = full access
+async def get_nilai_santri(santri_id: str, user: dict = Depends(require_perm("akademik"))):
+    santri = await assert_santri_access(user, santri_id)
     nilai = await db.nilai.find({"santri_id": santri_id}, {"_id": 0}).to_list(1000)
-    santri = await db.santri.find_one({"id": santri_id}, {"_id": 0})
-    return {"santri": santri, "nilai": nilai}
+    return {"santri": santri_view(user, santri), "nilai": nilai}
 
 async def _build_rapor_pdf(santri_id: str) -> Optional[bytes]:
     santri = await db.santri.find_one({"id": santri_id}, {"_id": 0})
@@ -733,9 +696,9 @@ async def _build_rapor_pdf(santri_id: str) -> Optional[bytes]:
             story.append(Spacer(1, 0.5*cm))
 
     # Rekap absensi
-    absensi = await db.absensi.find({"santri_id": santri_id}, {"_id": 0}).to_list(1000)
+    absensi = await db.absensi.find({"santri_id": santri_id, "jenis": {"$ne": "asrama"}}, {"_id": 0}).to_list(1000)
     if absensi:
-        story.append(Paragraph("Rekap Kehadiran", styles['Heading4']))
+        story.append(Paragraph("Rekap Kehadiran Kelas", styles['Heading4']))
         summary: dict = {}
         for a in absensi:
             sem = a.get("semester", "-")
@@ -760,25 +723,6 @@ async def _build_rapor_pdf(santri_id: str) -> Optional[bytes]:
         story.append(abs_t)
         story.append(Spacer(1, 0.5*cm))
 
-    prestasi = await db.prestasi.find({"santri_id": santri_id}, {"_id": 0}).sort("tanggal", -1).to_list(100)
-    if prestasi:
-        story.append(Paragraph("Prestasi Santri", styles['Heading4']))
-        pr_rows = [["Tanggal", "Prestasi", "Kategori", "Tingkat"]]
-        for p in prestasi:
-            pr_rows.append([p.get("tanggal", "-"), Paragraph(p.get("judul", "-"), styles['BodyText']), p.get("kategori", "-").title(), p.get("tingkat", "-").title()])
-        pr_t = Table(pr_rows, colWidths=[3*cm, 8*cm, 3*cm, 3*cm])
-        pr_t.setStyle(TableStyle([
-            ('BACKGROUND', (0,0), (-1,0), colors.HexColor('#065F46')),
-            ('TEXTCOLOR', (0,0), (-1,0), colors.white),
-            ('FONTNAME', (0,0), (-1,0), 'Helvetica-Bold'),
-            ('FONTSIZE', (0,0), (-1,-1), 9),
-            ('VALIGN', (0,0), (-1,-1), 'MIDDLE'),
-            ('GRID', (0,0), (-1,-1), 0.25, colors.HexColor('#CBD5E1')),
-            ('BOTTOMPADDING', (0,0), (-1,-1), 6), ('TOPPADDING', (0,0), (-1,-1), 6),
-        ]))
-        story.append(pr_t)
-        story.append(Spacer(1, 0.5*cm))
-
     story.append(Spacer(1, 1*cm))
     story.append(Paragraph("<i>Dokumen ini digenerate otomatis oleh Portal Pesantren Al-Jauhar Tungkaran.<br/>Barakallahu fiikum.</i>", label_style))
     doc.build(story)
@@ -800,56 +744,25 @@ async def _upload_rapor_and_get_url(santri_id: str) -> Optional[str]:
     return public_media_url(token)
 
 @api.get("/rapor/{santri_id}")
-async def rapor_pdf(santri_id: str, user: dict = Depends(get_current_user)):
-    if user["role"] == "wali" and santri_id not in user.get("linked_santri_ids", []):
-        raise HTTPException(403, "Anda tidak memiliki akses ke rapor ini")
-    if user["role"] == "lembaga":
-        s = await db.santri.find_one({"id": santri_id})
-        if not s or s.get("lembaga_id") != user.get("lembaga_id"):
-            raise HTTPException(403, "Santri bukan milik lembaga Anda")
+async def rapor_pdf(santri_id: str, user: dict = Depends(require_perm("akademik"))):
+    santri = await assert_santri_access(user, santri_id)
     pdf = await _build_rapor_pdf(santri_id)
-    if not pdf:
-        raise HTTPException(404, "Santri tidak ditemukan")
-    santri = await db.santri.find_one({"id": santri_id}, {"_id": 0})
     return StreamingResponse(io.BytesIO(pdf), media_type="application/pdf",
         headers={"Content-Disposition": f"attachment; filename=rapor_{santri.get('nis','santri')}.pdf"})
 
 @api.post("/rapor/{santri_id}/kirim-wa")
-async def kirim_rapor_wa_self(santri_id: str, user: dict = Depends(require_roles("wali"))):
-    if santri_id not in user.get("linked_santri_ids", []):
-        raise HTTPException(403, "Anda tidak memiliki akses ke rapor ini")
+async def kirim_rapor_wa_self(santri_id: str, user: dict = Depends(require_perm("akademik"))):
+    if user["role"] != "wali_santri":
+        raise HTTPException(403, FORBIDDEN_MSG)
+    santri = await assert_santri_access(user, santri_id)
     url = await _upload_rapor_and_get_url(santri_id)
     if not url:
         raise HTTPException(500, "Gagal menyiapkan rapor")
-    santri = await db.santri.find_one({"id": santri_id}, {"_id": 0})
     body = f"Assalamu'alaikum {user['nama']},\n\nBerikut rapor {santri['nama']} ({santri['nis']}).\nBarakallahu fiikum."
     r = send_whatsapp(user.get("no_hp", ""), body, media_url=url)
     if not r["sent"]:
-        return {"message": "Rapor siap. Twilio belum aktif, silakan unduh manual.", "url_rapor": url, "wa_terkirim": False}
+        return {"message": "Rapor siap. WhatsApp belum aktif, silakan unduh manual.", "url_rapor": url, "wa_terkirim": False}
     return {"message": "Rapor dikirim ke WhatsApp Anda", "wa_terkirim": True}
-
-@api.post("/rapor/broadcast")
-async def broadcast_rapor(_: dict = Depends(require_roles("admin"))):
-    """Kirim rapor PDF ke seluruh wali yang punya anak terikat."""
-    walis = await db.users.find({"role": "wali", "linked_santri_ids": {"$exists": True, "$ne": []}}, {"_id": 0}).to_list(2000)
-    total_wali = 0
-    total_pesan = 0
-    total_terkirim = 0
-    for wali in walis:
-        total_wali += 1
-        for sid in wali.get("linked_santri_ids", []):
-            url = await _upload_rapor_and_get_url(sid)
-            if not url:
-                continue
-            santri = await db.santri.find_one({"id": sid}, {"_id": 0})
-            if not santri:
-                continue
-            body = f"Assalamu'alaikum {wali['nama']},\n\nBerikut rapor semester untuk {santri['nama']} ({santri['nis']}).\nBarakallahu fiikum,\nPondok Pesantren Al-Jauhar Tungkaran."
-            r = send_whatsapp(wali.get("no_hp", ""), body, media_url=url)
-            total_pesan += 1
-            if r["sent"]:
-                total_terkirim += 1
-    return {"message": "Broadcast rapor selesai", "total_wali": total_wali, "total_pesan": total_pesan, "wa_terkirim": total_terkirim, "wa_enabled": TWILIO_ENABLED}
 
 # ---------- Profil Pondok & Galeri ----------
 PROFIL_DEFAULT = {
@@ -871,7 +784,7 @@ async def get_profil():
     return {**PROFIL_DEFAULT, **(doc or {})}
 
 @api.put("/profil")
-async def update_profil(body: ProfilPondokIn, user: dict = Depends(require_roles("admin"))):
+async def update_profil(body: ProfilPondokIn, user: dict = Depends(require_perm("konten", write=True))):
     data = body.model_dump()
     data["misi"] = [m.strip() for m in data["misi"] if m.strip()]
     data["updated_at"] = now_utc().isoformat()
@@ -883,7 +796,7 @@ async def list_galeri():
     return await db.galeri.find({}, {"_id": 0, "storage_path": 0}).sort("created_at", -1).to_list(200)
 
 @api.post("/galeri")
-async def upload_galeri(judul: str = Form(""), foto: UploadFile = File(...), user: dict = Depends(require_roles("admin"))):
+async def upload_galeri(judul: str = Form(""), foto: UploadFile = File(...), user: dict = Depends(require_perm("konten", write=True))):
     data = await foto.read()
     ct = foto.content_type or ""
     if ct not in ("image/jpeg", "image/png", "image/webp"):
@@ -902,61 +815,15 @@ async def upload_galeri(judul: str = Form(""), foto: UploadFile = File(...), use
     return {k: v for k, v in doc.items() if k not in ("_id", "storage_path")}
 
 @api.delete("/galeri/{foto_id}")
-async def delete_galeri(foto_id: str, user: dict = Depends(require_roles("admin"))):
-    res = await db.galeri.delete_one({"id": foto_id})
-    if not res.deleted_count:
+async def delete_galeri(foto_id: str, user: dict = Depends(require_perm("konten", write=True))):
+    doc = await db.galeri.find_one({"id": foto_id})
+    if not doc:
         raise HTTPException(404, "Foto tidak ditemukan")
+    await db.media_tokens.update_many({"storage_path": doc["storage_path"]}, {"$set": {"expires_at": now_utc().isoformat()}})
+    await db.galeri.delete_one({"id": foto_id})
     return {"message": "Foto dihapus"}
 
 
-# ---------- Wali link (kode tautan sekali pakai) ----------
-LINK_CODE_ALPHABET = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789"
-LINK_CODE_TTL_DAYS = 30
-
-def _normalize_link_code(kode: str) -> str:
-    return "".join(ch for ch in kode.upper() if ch.isalnum())
-
-def _hash_link_code(kode: str) -> str:
-    return hashlib.sha256(_normalize_link_code(kode).encode()).hexdigest()
-
-@api.post("/santri/{santri_id}/kode-tautan")
-async def buat_kode_tautan(santri_id: str, user: dict = Depends(require_roles("admin", "lembaga"))):
-    santri = await db.santri.find_one({"id": santri_id})
-    if not santri:
-        raise HTTPException(404, "Santri tidak ditemukan")
-    if user["role"] == "lembaga" and santri.get("lembaga_id") != user.get("lembaga_id"):
-        raise HTTPException(403, "Santri bukan milik lembaga Anda")
-    raw = "".join(secrets.choice(LINK_CODE_ALPHABET) for _ in range(12))
-    kode = f"{raw[:4]}-{raw[4:8]}-{raw[8:]}"
-    expires = now_utc() + timedelta(days=LINK_CODE_TTL_DAYS)
-    await db.link_codes.update_one(
-        {"santri_id": santri_id},
-        {"$set": {"santri_id": santri_id, "code_hash": _hash_link_code(kode), "expires_at": expires.isoformat(),
-                  "created_by": user["email"], "created_at": now_utc().isoformat()}},
-        upsert=True,
-    )
-    return {"kode_tautan": kode, "berlaku_sampai": expires.isoformat(), "santri_nama": santri["nama"]}
-
-@api.post("/wali/link-santri")
-async def link_santri(body: LinkSantriIn, user: dict = Depends(require_roles("wali"))):
-    if len(_normalize_link_code(body.kode_tautan)) != 12:
-        raise HTTPException(400, "Format kode tautan tidak valid")
-    rec = await db.link_codes.find_one_and_delete({
-        "code_hash": _hash_link_code(body.kode_tautan),
-        "expires_at": {"$gt": now_utc().isoformat()},
-    })
-    if not rec:
-        raise HTTPException(404, "Kode tautan tidak valid, sudah dipakai, atau kadaluarsa")
-    santri = await db.santri.find_one({"id": rec["santri_id"]}, {"_id": 0})
-    if not santri:
-        raise HTTPException(404, "Santri tidak ditemukan")
-    await db.users.update_one(
-        {"id": user["id"]},
-        {"$addToSet": {"linked_santri_ids": santri["id"]}},
-    )
-    return {"message": f"Berhasil menghubungkan dengan {santri['nama']}", "santri": santri}
-
-# ---------- Password Reset ----------
 @api.post("/auth/forgot-password")
 async def forgot_password(body: ForgotPasswordIn):
     email = body.email.lower().strip()
@@ -989,7 +856,7 @@ async def reset_password(body: ResetPasswordIn):
 
 # ---------- Santri Foto ----------
 @api.post("/santri/{santri_id}/foto")
-async def upload_santri_foto(santri_id: str, file: UploadFile = File(...), _: dict = Depends(require_roles("admin"))):
+async def upload_santri_foto(santri_id: str, file: UploadFile = File(...), user: dict = Depends(require_perm("santri", write=True))):
     santri = await db.santri.find_one({"id": santri_id})
     if not santri:
         raise HTTPException(404, "Santri tidak ditemukan")
@@ -1044,7 +911,7 @@ async def get_berita(berita_id: str):
     return item
 
 @api.post("/berita")
-async def create_berita(body: BeritaIn, user: dict = Depends(require_roles("admin"))):
+async def create_berita(body: BeritaIn, user: dict = Depends(require_perm("konten", write=True))):
     item = {
         "id": str(uuid.uuid4()),
         "judul": body.judul, "ringkasan": body.ringkasan, "konten": body.konten,
@@ -1054,7 +921,7 @@ async def create_berita(body: BeritaIn, user: dict = Depends(require_roles("admi
     await db.berita.insert_one(item)
     broadcast_stats = {"wa_terkirim": 0, "total_wali": 0}
     if body.broadcast_wa:
-        walis = await db.users.find({"role": "wali"}, {"_id": 0}).to_list(5000)
+        walis = await db.users.find({"role": "wali_santri", "aktif": {"$ne": False}}, {"_id": 0}).to_list(5000)
         broadcast_stats["total_wali"] = len(walis)
         for wali in walis:
             msg = f"Assalamu'alaikum {wali['nama']},\n\n📢 *Kabar baru dari Al-Jauhar:*\n_{body.judul}_\n\n{body.ringkasan}\n\nBaca selengkapnya di portal pesantren."
@@ -1064,7 +931,7 @@ async def create_berita(body: BeritaIn, user: dict = Depends(require_roles("admi
     return {**clean(item), "broadcast": broadcast_stats}
 
 @api.delete("/berita/{berita_id}")
-async def delete_berita(berita_id: str, _: dict = Depends(require_roles("admin"))):
+async def delete_berita(berita_id: str, _: dict = Depends(require_perm("konten", write=True))):
     await db.berita.delete_one({"id": berita_id})
     return {"message": "Berita dihapus"}
 
@@ -1079,138 +946,99 @@ async def submit_pendaftaran(body: PendaftaranIn):
     return {"message": "Pendaftaran berhasil dikirim. Tim kami akan menghubungi Anda.", "id": doc["id"]}
 
 @api.get("/pendaftaran")
-async def list_pendaftaran(_: dict = Depends(require_roles("admin"))):
+async def list_pendaftaran(_: dict = Depends(require_perm("konten"))):
     items = await db.pendaftaran.find({}, {"_id": 0}).sort("created_at", -1).to_list(500)
     return items
-
-# ---------- Stats ----------
-@api.get("/stats")
-async def stats(user: dict = Depends(get_current_user)):
-    if user["role"] == "admin":
-        return {
-            "total_santri": await db.santri.count_documents({}),
-            "total_lembaga": await db.lembaga.count_documents({}),
-            "total_wali": await db.users.count_documents({"role": "wali"}),
-            "total_berita": await db.berita.count_documents({}),
-            "total_pendaftaran": await db.pendaftaran.count_documents({}),
-        }
-    if user["role"] == "lembaga":
-        return {
-            "total_santri": await db.santri.count_documents({"lembaga_id": user["lembaga_id"]}),
-            "total_nilai": await db.nilai.count_documents({"lembaga_id": user["lembaga_id"]}),
-        }
-    # wali
-    return {"total_anak": len(user.get("linked_santri_ids", []))}
 
 # Health
 @api.get("/")
 async def root():
     return {"message": "Portal Pesantren API"}
 
-# ---------- Statistik ----------
+def check_perm(user: dict, module: str, write: bool = False):
+    lv = level(user["role"], module)
+    if lv == "X" or (write and lv != "F"):
+        raise HTTPException(403, FORBIDDEN_MSG)
+
+# ---------- Statistik (staf akademik saja, bukan ranking) ----------
 @api.get("/stats/nilai-per-mapel")
-async def stats_nilai_per_mapel(user: dict = Depends(get_current_user)):
-    match = {}
-    if user["role"] == "lembaga":
-        match["lembaga_id"] = user.get("lembaga_id")
-    elif user["role"] == "wali":
-        raise HTTPException(403, "Statistik hanya untuk admin/lembaga")
+async def stats_nilai_per_mapel(user: dict = Depends(require_perm("akademik", staff_only=True))):
     pipeline = [
-        {"$match": match},
-        {"$group": {
-            "_id": "$mata_pelajaran",
-            "rata_rata": {"$avg": "$nilai_akhir"},
-            "jumlah": {"$sum": 1},
-            "min_nilai": {"$min": "$nilai_akhir"},
-            "max_nilai": {"$max": "$nilai_akhir"},
-        }},
+        {"$group": {"_id": "$mata_pelajaran", "rata_rata": {"$avg": "$nilai_akhir"}, "jumlah": {"$sum": 1},
+                    "min_nilai": {"$min": "$nilai_akhir"}, "max_nilai": {"$max": "$nilai_akhir"}}},
         {"$sort": {"_id": 1}},
     ]
     items = await db.nilai.aggregate(pipeline).to_list(500)
     return [{"mata_pelajaran": i["_id"], "rata_rata": round(i["rata_rata"], 2),
              "jumlah": i["jumlah"], "min": i["min_nilai"], "max": i["max_nilai"]} for i in items]
 
-# ---------- Absensi ----------
+# ---------- Absensi (kelas = KMI, asrama = Pengasuhan) ----------
+ABSENSI_MODULE = {"kelas": "akademik", "asrama": "evaluasi"}
+
+def _absensi_module(jenis: str) -> str:
+    if jenis not in ABSENSI_MODULE:
+        raise HTTPException(400, "Jenis absensi harus 'kelas' atau 'asrama'")
+    return ABSENSI_MODULE[jenis]
+
+def _jenis_q(jenis: str) -> dict:
+    return {"jenis": {"$ne": "asrama"}} if jenis == "kelas" else {"jenis": "asrama"}
+
 @api.post("/absensi/batch")
-async def absensi_batch(body: AbsensiBatchIn, user: dict = Depends(require_roles("lembaga", "admin"))):
+async def absensi_batch(body: AbsensiBatchIn, jenis: str = "kelas", user: dict = Depends(get_current_user)):
+    check_perm(user, _absensi_module(jenis), write=True)
     if not body.rows:
         raise HTTPException(400, "Daftar kehadiran kosong")
     tgl = body.tanggal.strip()
-    lembaga_id = user.get("lembaga_id")
     processed, skipped = 0, 0
     for row in body.rows:
-        santri = await db.santri.find_one({"id": row.santri_id})
+        santri = await db.santri.find_one({"id": row.santri_id, "deleted": {"$ne": True}})
         if not santri:
-            skipped += 1; continue
-        if user["role"] == "lembaga" and santri.get("lembaga_id") != lembaga_id:
-            skipped += 1; continue
-        doc = {
-            "santri_id": row.santri_id, "nis": santri["nis"],
-            "lembaga_id": santri.get("lembaga_id"),
-            "tanggal": tgl, "semester": body.semester,
-            "status": row.status, "catatan": row.catatan or "",
-            "recorded_by": user["email"], "updated_at": now_utc().isoformat(),
-        }
-        await db.absensi.update_one(
-            {"santri_id": row.santri_id, "tanggal": tgl},
-            {"$set": doc}, upsert=True,
-        )
+            skipped += 1
+            continue
+        doc = {"santri_id": row.santri_id, "nis": santri["nis"], "jenis": jenis, "tanggal": tgl, "semester": body.semester,
+               "status": row.status, "catatan": row.catatan or "", "recorded_by": user["email"], "updated_at": now_utc().isoformat()}
+        await db.absensi.update_one({"santri_id": row.santri_id, "tanggal": tgl, **_jenis_q(jenis)}, {"$set": doc}, upsert=True)
         processed += 1
     return {"message": "Absensi tersimpan", "diproses": processed, "dilewati": skipped}
 
-@api.get("/absensi/santri/{santri_id}")
-async def absensi_santri(santri_id: str, user: dict = Depends(get_current_user)):
-    if user["role"] == "wali" and santri_id not in user.get("linked_santri_ids", []):
-        raise HTTPException(403, "Anda tidak memiliki akses")
-    if user["role"] == "lembaga":
-        s = await db.santri.find_one({"id": santri_id})
-        if not s or s.get("lembaga_id") != user.get("lembaga_id"):
-            raise HTTPException(403, "Santri bukan milik lembaga Anda")
-    items = await db.absensi.find({"santri_id": santri_id}, {"_id": 0}).sort("tanggal", -1).to_list(1000)
-    # summary per semester
+def _absensi_summary(items: list) -> dict:
     summary: dict = {}
     for a in items:
-        sem = a.get("semester", "-")
-        s_ = summary.setdefault(sem, {"hadir": 0, "izin": 0, "sakit": 0, "alpa": 0, "total": 0})
-        st = a.get("status", "")
-        if st in s_:
-            s_[st] += 1
+        s_ = summary.setdefault(a.get("semester", "-"), {"hadir": 0, "izin": 0, "sakit": 0, "alpa": 0, "total": 0})
+        if a.get("status") in s_:
+            s_[a["status"]] += 1
         s_["total"] += 1
-    return {"records": items, "summary": summary}
+    return summary
+
+@api.get("/absensi/santri/{santri_id}")
+async def absensi_santri(santri_id: str, jenis: str = "kelas", user: dict = Depends(get_current_user)):
+    check_perm(user, _absensi_module(jenis))
+    await assert_santri_access(user, santri_id)
+    items = await db.absensi.find({"santri_id": santri_id, **_jenis_q(jenis)}, {"_id": 0}).sort("tanggal", -1).to_list(1000)
+    return {"records": items, "summary": _absensi_summary(items)}
 
 @api.get("/absensi/lembaga/tanggal/{tanggal}")
-async def absensi_by_date(tanggal: str, user: dict = Depends(require_roles("lembaga", "admin"))):
-    q: dict = {"tanggal": tanggal}
-    if user["role"] == "lembaga":
-        q["lembaga_id"] = user.get("lembaga_id")
-    items = await db.absensi.find(q, {"_id": 0}).to_list(2000)
-    return items
+async def absensi_by_date(tanggal: str, jenis: str = "kelas", user: dict = Depends(require_perm("santri", staff_only=True))):
+    check_perm(user, _absensi_module(jenis), write=True)
+    return await db.absensi.find({"tanggal": tanggal, **_jenis_q(jenis)}, {"_id": 0}).to_list(5000)
 
 @api.get("/absensi/template")
-async def absensi_template(user: dict = Depends(require_roles("lembaga"))):
-    santri_list = await db.santri.find({"lembaga_id": user["lembaga_id"]}, {"_id": 0}).to_list(1000)
-    today = now_utc().date().isoformat()
-    rows = []
-    for s in (santri_list[:5] or [{"nis": "20240001", "nama": "Contoh"}]):
-        rows.append({"nis": s.get("nis",""), "nama": s.get("nama",""),
-                     "tanggal": today, "semester": "Ganjil 2024/2025",
-                     "status": "hadir", "catatan": ""})
-    df = pd.DataFrame(rows)
-    buf = io.BytesIO()
-    df.to_excel(buf, index=False, sheet_name="Absensi")
-    buf.seek(0)
-    return StreamingResponse(buf,
-        media_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
-        headers={"Content-Disposition": "attachment; filename=template_absensi.xlsx"})
+async def absensi_template(jenis: str = "kelas", user: dict = Depends(get_current_user)):
+    check_perm(user, _absensi_module(jenis), write=True)
+    santri_list = await db.santri.find({"deleted": {"$ne": True}}, {"_id": 0}).to_list(5)
+    rows = [{"nis": x.get("nis", ""), "nama": x.get("nama", ""), "tanggal": now_utc().date().isoformat(),
+             "semester": "Ganjil 2026/2027", "status": "hadir", "catatan": ""} for x in santri_list or [{"nis": "20240001", "nama": "Contoh"}]]
+    buf = io.BytesIO(); pd.DataFrame(rows).to_excel(buf, index=False, sheet_name="Absensi"); buf.seek(0)
+    return StreamingResponse(buf, media_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+                             headers={"Content-Disposition": f"attachment; filename=template_absensi_{jenis}.xlsx"})
 
 @api.post("/absensi/upload")
-async def absensi_upload(file: UploadFile = File(...), user: dict = Depends(require_roles("lembaga"))):
-    content = await file.read()
+async def absensi_upload(file: UploadFile = File(...), jenis: str = "kelas", user: dict = Depends(get_current_user)):
+    check_perm(user, _absensi_module(jenis), write=True)
     try:
-        df = _read_excel_str(content)
+        df = _read_excel_str(await file.read())
     except Exception as e:
         raise HTTPException(400, f"File Excel tidak valid: {e}")
-    df.columns = df.columns.str.lower()
     required = {"nis", "tanggal", "semester", "status"}
     if not required.issubset(set(df.columns)):
         raise HTTPException(400, f"Kolom wajib: {', '.join(required)}")
@@ -1222,60 +1050,36 @@ async def absensi_upload(file: UploadFile = File(...), user: dict = Depends(requ
             continue
         status = str(row.get("status", "")).strip().lower()
         if status not in valid:
-            skipped += 1
-            errors.append(f"Baris {idx+2}: status '{status}' tidak valid")
-            continue
-        santri = await db.santri.find_one({"nis": nis})
-        if not santri or santri.get("lembaga_id") != user["lembaga_id"]:
-            skipped += 1; errors.append(f"Baris {idx+2}: NIS {nis} bukan milik lembaga Anda")
-            continue
-        # normalize tanggal
-        tgl_raw = row.get("tanggal", "")
+            skipped += 1; errors.append(f"Baris {idx+2}: status '{status}' tidak valid"); continue
+        santri = await db.santri.find_one({"nis": nis, "deleted": {"$ne": True}})
+        if not santri:
+            skipped += 1; errors.append(f"Baris {idx+2}: NIS {nis} tidak ditemukan"); continue
         try:
-            parsed = pd.to_datetime(tgl_raw)
+            parsed = pd.to_datetime(row.get("tanggal", ""))
             if pd.isna(parsed):
                 raise ValueError("kosong")
             tgl = parsed.date().isoformat()
         except Exception:
             skipped += 1; errors.append(f"Baris {idx+2}: tanggal tidak valid"); continue
-        doc = {
-            "santri_id": santri["id"], "nis": nis, "lembaga_id": user["lembaga_id"],
-            "tanggal": tgl, "semester": str(row.get("semester","")).strip(),
-            "status": status, "catatan": str(row.get("catatan","") or "").strip(),
-            "recorded_by": user["email"], "updated_at": now_utc().isoformat(),
-        }
-        await db.absensi.update_one({"santri_id": santri["id"], "tanggal": tgl}, {"$set": doc}, upsert=True)
+        doc = {"santri_id": santri["id"], "nis": nis, "jenis": jenis, "tanggal": tgl, "semester": str(row.get("semester", "")).strip(),
+               "status": status, "catatan": str(row.get("catatan", "") or "").strip(), "recorded_by": user["email"], "updated_at": now_utc().isoformat()}
+        await db.absensi.update_one({"santri_id": santri["id"], "tanggal": tgl, **_jenis_q(jenis)}, {"$set": doc}, upsert=True)
         processed += 1
     return {"message": "Upload absensi selesai", "diproses": processed, "dilewati": skipped, "errors": errors}
 
-# ---------- Prestasi ----------
+# ---------- Prestasi Ekstrakurikuler (Pengasuhan) ----------
 @api.get("/prestasi/santri/{santri_id}")
-async def list_prestasi(santri_id: str, user: dict = Depends(get_current_user)):
-    if user["role"] == "wali" and santri_id not in user.get("linked_santri_ids", []):
-        raise HTTPException(403, "Anda tidak memiliki akses")
-    if user["role"] == "lembaga":
-        s = await db.santri.find_one({"id": santri_id})
-        if not s or s.get("lembaga_id") != user.get("lembaga_id"):
-            raise HTTPException(403, "Santri bukan milik lembaga Anda")
-    items = await db.prestasi.find({"santri_id": santri_id}, {"_id": 0}).sort("tanggal", -1).to_list(500)
-    return items
+async def list_prestasi(santri_id: str, user: dict = Depends(require_perm("prestasi"))):
+    await assert_santri_access(user, santri_id)
+    return await db.prestasi.find({"santri_id": santri_id}, {"_id": 0}).sort("tanggal", -1).to_list(500)
 
 @api.post("/prestasi")
 async def create_prestasi(
-    santri_id: str = Form(...),
-    judul: str = Form(...),
-    kategori: str = Form(...),
-    tingkat: str = Form(...),
-    tanggal: str = Form(...),
-    deskripsi: str = Form(""),
-    sertifikat: Optional[UploadFile] = File(None),
-    user: dict = Depends(require_roles("admin", "lembaga")),
+    santri_id: str = Form(...), judul: str = Form(...), kategori: str = Form(...), tingkat: str = Form(...),
+    tanggal: str = Form(...), deskripsi: str = Form(""), sertifikat: Optional[UploadFile] = File(None),
+    user: dict = Depends(require_perm("prestasi", write=True)),
 ):
-    santri = await db.santri.find_one({"id": santri_id})
-    if not santri:
-        raise HTTPException(404, "Santri tidak ditemukan")
-    if user["role"] == "lembaga" and santri.get("lembaga_id") != user.get("lembaga_id"):
-        raise HTTPException(403, "Santri bukan milik lembaga Anda")
+    santri = await assert_santri_access(user, santri_id)
     sertifikat_url = ""
     if sertifikat:
         data = await sertifikat.read()
@@ -1284,88 +1088,59 @@ async def create_prestasi(
             raise HTTPException(400, "Sertifikat harus berupa gambar (JPG/PNG)")
         if len(data) > 3 * 1024 * 1024:
             raise HTTPException(400, "Sertifikat maksimal 3MB")
-        ext = ct.split("/")[-1].split(";")[0] or "bin"
-        path = f"{APP_PREFIX}/prestasi/{santri_id}/{uuid.uuid4().hex}.{ext}"
+        path = f"{APP_PREFIX}/prestasi/{santri_id}/{uuid.uuid4().hex}.{ct.split('/')[-1].split(';')[0] or 'bin'}"
         try:
             put_object(path, data, ct)
         except Exception as e:
             raise HTTPException(500, f"Gagal upload sertifikat: {e}")
-        token = await create_media_token(path, ct, ttl_seconds=60*60*24*365)
-        sertifikat_url = public_media_url(token)
-    doc = {
-        "id": str(uuid.uuid4()),
-        "santri_id": santri_id, "nis": santri["nis"],
-        "judul": judul, "kategori": kategori, "tingkat": tingkat,
-        "tanggal": tanggal, "deskripsi": deskripsi,
-        "sertifikat_url": sertifikat_url,
-        "created_by": user["email"], "created_at": now_utc().isoformat(),
-    }
+        sertifikat_url = public_media_url(await create_media_token(path, ct, ttl_seconds=60*60*24*365))
+    doc = {"id": str(uuid.uuid4()), "santri_id": santri_id, "nis": santri["nis"], "judul": judul, "kategori": kategori,
+           "tingkat": tingkat, "tanggal": tanggal, "deskripsi": deskripsi, "sertifikat_url": sertifikat_url,
+           "created_by": user["email"], "created_at": now_utc().isoformat()}
     await db.prestasi.insert_one(doc)
+    await notify_walis(santri_id, "Prestasi baru", f"{santri['nama']} meraih prestasi: {judul}", "prestasi")
     return {k: v for k, v in doc.items() if k != "_id"}
 
 @api.delete("/prestasi/{prestasi_id}")
-async def delete_prestasi(prestasi_id: str, user: dict = Depends(require_roles("admin", "lembaga"))):
+async def delete_prestasi(prestasi_id: str, user: dict = Depends(require_perm("prestasi", write=True))):
     p = await db.prestasi.find_one({"id": prestasi_id})
     if not p:
         raise HTTPException(404, "Prestasi tidak ditemukan")
-    if user["role"] == "lembaga":
-        santri = await db.santri.find_one({"id": p["santri_id"]})
-        if not santri or santri.get("lembaga_id") != user.get("lembaga_id"):
-            raise HTTPException(403, "Bukan milik lembaga Anda")
     await db.prestasi.delete_one({"id": prestasi_id})
     return {"message": "Prestasi dihapus"}
 
-# ---------- Tabungan ----------
+# ---------- Keuangan Santri / Tabsis (Yayasan) ----------
 async def _saldo_santri(santri_id: str) -> float:
-    pipeline = [
+    agg = await db.tabungan.aggregate([
         {"$match": {"santri_id": santri_id}},
-        {"$group": {
-            "_id": None,
-            "masuk": {"$sum": {"$cond": [{"$eq": ["$tipe", "setor"]}, "$nominal", 0]}},
-            "keluar": {"$sum": {"$cond": [{"$eq": ["$tipe", "tarik"]}, "$nominal", 0]}},
-        }},
-    ]
-    agg = await db.tabungan.aggregate(pipeline).to_list(1)
-    if not agg:
-        return 0.0
-    return float(agg[0].get("masuk", 0) - agg[0].get("keluar", 0))
+        {"$group": {"_id": None,
+                    "masuk": {"$sum": {"$cond": [{"$eq": ["$tipe", "setor"]}, "$nominal", 0]}},
+                    "keluar": {"$sum": {"$cond": [{"$eq": ["$tipe", "tarik"]}, "$nominal", 0]}}}},
+    ]).to_list(1)
+    return float(agg[0]["masuk"] - agg[0]["keluar"]) if agg else 0.0
 
 @api.get("/tabungan/santri/{santri_id}")
-async def tabungan_santri(santri_id: str, user: dict = Depends(get_current_user)):
-    if user["role"] == "wali" and santri_id not in user.get("linked_santri_ids", []):
-        raise HTTPException(403, "Anda tidak memiliki akses")
-    if user["role"] == "lembaga":
-        s = await db.santri.find_one({"id": santri_id})
-        if not s or s.get("lembaga_id") != user.get("lembaga_id"):
-            raise HTTPException(403, "Santri bukan milik lembaga Anda")
+async def tabungan_santri(santri_id: str, user: dict = Depends(require_perm("tabsis"))):
+    await assert_santri_access(user, santri_id)
     items = await db.tabungan.find({"santri_id": santri_id}, {"_id": 0}).sort("tanggal", -1).to_list(1000)
-    saldo = await _saldo_santri(santri_id)
-    return {"saldo": saldo, "transaksi": items}
+    return {"saldo": await _saldo_santri(santri_id), "transaksi": items}
 
 @api.post("/tabungan/transaksi")
-async def create_transaksi(body: TransaksiTabunganIn, user: dict = Depends(require_roles("admin", "lembaga"))):
+async def create_transaksi(body: TransaksiTabunganIn, user: dict = Depends(require_perm("tabsis", write=True))):
     if body.nominal <= 0:
         raise HTTPException(400, "Nominal harus lebih besar dari 0")
-    santri = await db.santri.find_one({"id": body.santri_id})
-    if not santri:
-        raise HTTPException(404, "Santri tidak ditemukan")
-    if user["role"] == "lembaga" and santri.get("lembaga_id") != user.get("lembaga_id"):
-        raise HTTPException(403, "Santri bukan milik lembaga Anda")
+    santri = await assert_santri_access(user, body.santri_id)
     if body.tipe == "tarik":
         saldo = await _saldo_santri(body.santri_id)
         if body.nominal > saldo:
-            raise HTTPException(400, f"Saldo tidak cukup. Saldo saat ini: Rp {saldo:,.0f}")
-    doc = {
-        "id": str(uuid.uuid4()),
-        "santri_id": body.santri_id, "nis": santri["nis"],
-        "lembaga_id": santri.get("lembaga_id"),
-        "tipe": body.tipe, "nominal": float(body.nominal),
-        "catatan": body.catatan or "",
-        "tanggal": now_utc().isoformat(),
-        "recorded_by": user["email"],
-    }
+            raise HTTPException(400, f"Saldo tidak cukup. Saldo saat ini: Rp {saldo:,.0f}".replace(",", "."))
+    doc = {"id": str(uuid.uuid4()), "santri_id": body.santri_id, "nis": santri["nis"], "tipe": body.tipe,
+           "nominal": float(body.nominal), "catatan": body.catatan or "", "tanggal": now_utc().isoformat(), "recorded_by": user["email"]}
     await db.tabungan.insert_one(doc)
     saldo_baru = await _saldo_santri(body.santri_id)
+    await audit(user, body.tipe, "tabsis", body.santri_id, f"{santri['nama']}: Rp {body.nominal:,.0f} · saldo Rp {saldo_baru:,.0f}".replace(",", "."))
+    await notify_walis(body.santri_id, "Perubahan saldo Tabsis",
+                       f"{'Setoran' if body.tipe == 'setor' else 'Penarikan'} Rp {body.nominal:,.0f} untuk {santri['nama']}. Saldo: Rp {saldo_baru:,.0f}".replace(",", "."), "tabsis")
     return {"message": "Transaksi tersimpan", "saldo": saldo_baru, "transaksi": {k: v for k, v in doc.items() if k != "_id"}}
 
 # ---------- Kegiatan (Kalender) ----------
@@ -1379,7 +1154,7 @@ async def list_kegiatan(upcoming_only: bool = False):
     return items
 
 @api.post("/kegiatan")
-async def create_kegiatan(body: KegiatanIn, user: dict = Depends(require_roles("admin"))):
+async def create_kegiatan(body: KegiatanIn, user: dict = Depends(require_perm("konten", write=True))):
     doc = body.model_dump()
     doc["id"] = str(uuid.uuid4())
     doc["created_by"] = user["email"]
@@ -1390,11 +1165,13 @@ async def create_kegiatan(body: KegiatanIn, user: dict = Depends(require_roles("
     return {k: v for k, v in doc.items() if k != "_id"}
 
 @api.delete("/kegiatan/{kegiatan_id}")
-async def delete_kegiatan(kegiatan_id: str, _: dict = Depends(require_roles("admin"))):
+async def delete_kegiatan(kegiatan_id: str, _: dict = Depends(require_perm("konten", write=True))):
     r = await db.kegiatan.delete_one({"id": kegiatan_id})
     if r.deleted_count == 0:
         raise HTTPException(404, "Kegiatan tidak ditemukan")
     return {"message": "Kegiatan dihapus"}
+
+import modules  # noqa: E402,F401  (registers RBAC module routes on `api`)
 
 app.include_router(api)
 
@@ -1431,6 +1208,27 @@ async def migrate_brand_name():
     await db.app_config.insert_one({"_id": "brand_aljauhar_v1", "done_at": now_utc().isoformat()})
     logger.info("Nama pondok diperbarui ke Al-Jauhar Tungkaran")
 
+DEMO_STAFF = [
+    ("kmi.demo@pesantren.id", "Ustadz KMI (Contoh)", "kmi"),
+    ("pengasuhan.demo@pesantren.id", "Ustadz Pengasuhan (Contoh)", "pengasuhan"),
+    ("yayasan.demo@pesantren.id", "Staf Yayasan (Contoh)", "yayasan"),
+    ("bahasa.demo@pesantren.id", "Ustadz Bahasa (Contoh)", "bahasa"),
+]
+ROLE_MIGRATION = {"admin": "super_admin", "lembaga": "kmi", "wali": "wali_santri"}
+
+async def migrate_rbac():
+    for old, new in ROLE_MIGRATION.items():
+        await db.users.update_many({"role": old}, {"$set": {"role": new}})
+    async for u in db.users.find({"linked_santri_ids": {"$exists": True}}):
+        for sid in u.get("linked_santri_ids") or []:
+            await db.wali_santri_link.update_one({"user_id": u["id"], "santri_id": sid},
+                                                 {"$setOnInsert": {"created_at": now_utc().isoformat()}}, upsert=True)
+        await db.users.update_one({"_id": u["_id"]}, {"$unset": {"linked_santri_ids": "", "lembaga_id": ""}})
+    async for u in db.users.find({"role": "wali_santri", "no_hp_norm": {"$exists": False}}):
+        await db.users.update_one({"_id": u["_id"]}, {"$set": {"no_hp_norm": _norm_hp(u.get("no_hp", ""))}})
+    await db.users.update_many({"role": "kmi", "lembaga_id": {"$exists": True}}, {"$unset": {"lembaga_id": ""}})
+    await db.absensi.update_many({"jenis": {"$exists": False}}, {"$set": {"jenis": "kelas"}})
+
 async def _ensure_seed_account(email: str, env_key: str, weak_default: str, fields: dict) -> bool:
     """Create/rotate a seeded account; never leave it with a weak or published password."""
     pw = os.environ.get(env_key, "")
@@ -1443,7 +1241,7 @@ async def _ensure_seed_account(email: str, env_key: str, weak_default: str, fiel
         await db.users.insert_one({"id": str(uuid.uuid4()), "email": email, "password_hash": hash_password(pw),
                                    "verified": True, "created_at": now_utc().isoformat(), **fields})
         return True
-    weak_candidates = {weak_default} | ({pw} if pw and not strong else set())
+    weak_candidates = ({weak_default} if weak_default else set()) | ({pw} if pw and not strong else set())
     if existing.get("seed_locked") and strong:
         await db.users.update_one({"email": email}, {"$set": {"password_hash": hash_password(pw)}, "$unset": {"seed_locked": ""}})
         logger.info(f"Akun {email} dibuka dengan kata sandi kuat dari {env_key}")
@@ -1456,7 +1254,13 @@ async def _ensure_seed_account(email: str, env_key: str, weak_default: str, fiel
 
 async def seed():
     # Ensure indexes
-    await db.users.create_index("email", unique=True)
+    idx = await db.users.index_information()
+    if "email_1" in idx and "partialFilterExpression" not in idx["email_1"]:
+        await db.users.drop_index("email_1")
+    await db.users.create_index("email", unique=True, partialFilterExpression={"email": {"$type": "string"}})
+    await db.users.create_index("no_hp_norm")
+    await db.wali_santri_link.create_index([("user_id", 1), ("santri_id", 1)], unique=True)
+    await db.wali_santri_link.create_index("santri_id")
     await db.santri.create_index("nis", unique=True)
     await db.santri.create_index("kode_unik", unique=True)
     await db.lembaga.create_index("kode", unique=True)
@@ -1467,7 +1271,7 @@ async def seed():
     # Admin
     admin_email = os.environ["ADMIN_EMAIL"].lower()
     await _ensure_seed_account(admin_email, "ADMIN_PASSWORD", "admin123",
-                               {"nama": "Admin Pusat", "no_hp": "081200000000", "role": "admin"})
+                               {"nama": "Super Admin", "no_hp": "081200000000", "role": "super_admin"})
 
     # Lembaga
     lembaga_kode = "ALH-SMP"
@@ -1483,15 +1287,19 @@ async def seed():
 
     lembaga_email = os.environ["LEMBAGA_EMAIL"].lower()
     await _ensure_seed_account(lembaga_email, "LEMBAGA_PASSWORD", "lembaga123",
-                               {"nama": "Operator Al-Jauhar SMP", "no_hp": "081200000001", "role": "lembaga", "lembaga_id": lembaga["id"]})
+                               {"nama": "Operator KMI", "no_hp": "081200000001", "role": "kmi"})
+
+    # Akun contoh per role (kata sandi dari DEMO_PASSWORD; tidak dibuat bila lemah)
+    for email, nama, role in DEMO_STAFF:
+        await _ensure_seed_account(email, "DEMO_PASSWORD", "", {"nama": nama, "no_hp": "", "role": role})
 
     # Santri (2 anak)
     santri_samples = [
         {"nis": "20240001", "nama": "Ahmad Fauzan Hakim", "kode_unik": "SANTRI001",
-         "jenjang": "SMP", "kelas": "8A", "jenis_kelamin": "L",
+         "jenjang": "SMP", "kelas": "8A", "asrama": "Asrama Abu Bakar", "jenis_kelamin": "L", "nisn": "0111234567",
          "tanggal_lahir": "2011-08-12", "alamat": "Jl. Mawar No. 5, Bandung"},
         {"nis": "20240002", "nama": "Aisyah Nur Hidayah", "kode_unik": "SANTRI002",
-         "jenjang": "SMP", "kelas": "7B", "jenis_kelamin": "P",
+         "jenjang": "SMP", "kelas": "7B", "asrama": "Asrama Khadijah", "jenis_kelamin": "P", "nisn": "0129876543",
          "tanggal_lahir": "2012-11-03", "alamat": "Jl. Melati No. 8, Bandung"},
     ]
     santri_ids = []
@@ -1499,6 +1307,8 @@ async def seed():
         existing = await db.santri.find_one({"nis": s["nis"]})
         if existing:
             santri_ids.append(existing["id"])
+            if not existing.get("asrama"):
+                await db.santri.update_one({"id": existing["id"]}, {"$set": {"asrama": s["asrama"], "nisn": s["nisn"]}})
             continue
         sid = str(uuid.uuid4())
         doc = {**s, "id": sid, "lembaga_id": lembaga["id"], "lembaga_nama": lembaga["nama"],
@@ -1530,8 +1340,13 @@ async def seed():
 
     # Wali demo (hanya dibuat bila WALI_PASSWORD kuat; kata sandi bawaan diganti)
     wali_email = os.environ["WALI_EMAIL"].lower()
-    await _ensure_seed_account(wali_email, "WALI_PASSWORD", "wali123",
-                               {"nama": "Bapak Hasan", "no_hp": "081200000002", "role": "wali", "linked_santri_ids": santri_ids})
+    await _ensure_seed_account(wali_email, "DEMO_PASSWORD", "wali123",
+                               {"nama": "Bapak Hasan", "no_hp": "081200000002", "no_hp_norm": "081200000002", "role": "wali_santri"})
+    wali = await db.users.find_one({"email": wali_email})
+    if wali:
+        for sid in santri_ids:
+            await db.wali_santri_link.update_one({"user_id": wali["id"], "santri_id": sid},
+                                                 {"$setOnInsert": {"created_at": now_utc().isoformat()}}, upsert=True)
 
     # Berita sample
     # Berita seed (upsert by judul so new HTML content replaces old text)
@@ -1591,6 +1406,7 @@ async def startup_event():
     except Exception as e:
         logger.warning(f"Storage init warning: {e}")
     try:
+        await migrate_rbac()
         await seed()
         await migrate_brand_name()
     except Exception as e:

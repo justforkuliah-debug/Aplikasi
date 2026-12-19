@@ -13,56 +13,29 @@ import { Badge } from "@/components/ui/badge";
 import { Checkbox } from "@/components/ui/checkbox";
 import { Avatar, AvatarImage, AvatarFallback } from "@/components/ui/avatar";
 import RichTextEditor from "@/components/RichTextEditor";
-import StatistikNilai from "@/components/StatistikNilai";
 import KegiatanTab from "@/pages/dashboard/KegiatanTab";
-import PrestasiTab from "@/pages/dashboard/PrestasiTab";
-import TabunganTab from "@/pages/dashboard/TabunganTab";
 import ProfilTab from "@/pages/dashboard/ProfilTab";
-import { KodeTautanButton } from "@/components/KodeTautanButton";
 import { toast } from "sonner";
+import { PageHeader } from "@/components/PageHeader";
 import { Download, Upload, Plus, Users, Building2, FileText, Newspaper, Search, Camera, Send } from "lucide-react";
 
-export default function AdminDashboard() {
-  const [stats, setStats] = useState({});
-  useEffect(() => { api.get("/stats").then((r) => setStats(r.data)); }, []);
-
+export default function KontenPage() {
   return (
-    <div className="space-y-8">
-      <div>
-        <div className="label-eyebrow mb-2">Panel Admin</div>
-        <h1 className="font-display text-3xl md:text-4xl font-bold text-slate-900">Dashboard Pusat</h1>
-        <p className="text-slate-600 mt-2">Kelola seluruh sistem, lembaga, santri, dan berita pesantren.</p>
-      </div>
-
-      <div className="grid grid-cols-2 lg:grid-cols-5 gap-4">
-        <StatCard label="Total Santri" value={stats.total_santri ?? "-"} icon={Users} />
-        <StatCard label="Lembaga" value={stats.total_lembaga ?? "-"} icon={Building2} />
-        <StatCard label="Wali Santri" value={stats.total_wali ?? "-"} icon={Users} />
-        <StatCard label="Berita" value={stats.total_berita ?? "-"} icon={Newspaper} />
-        <StatCard label="Pendaftaran" value={stats.total_pendaftaran ?? "-"} icon={FileText} />
-      </div>
-
-      <Tabs defaultValue="santri" className="space-y-4">
+    <div className="space-y-6">
+      <PageHeader eyebrow="Super Admin" title="Konten Website" desc="Kelola jenjang, kalender, berita, pendaftaran, dan profil pondok."/>
+      <Tabs defaultValue="berita" className="space-y-4">
         <TabsList className="bg-white border border-slate-200 p-1 rounded-xl flex-wrap h-auto">
-          <TabsTrigger value="santri" data-testid="admin-tab-santri">Data Santri</TabsTrigger>
-          <TabsTrigger value="lembaga" data-testid="admin-tab-lembaga">Lembaga</TabsTrigger>
-          <TabsTrigger value="statistik" data-testid="admin-tab-statistik">Statistik</TabsTrigger>
-          <TabsTrigger value="prestasi" data-testid="admin-tab-prestasi">Prestasi</TabsTrigger>
-          <TabsTrigger value="tabungan" data-testid="admin-tab-tabungan">Tabungan</TabsTrigger>
-          <TabsTrigger value="kegiatan" data-testid="admin-tab-kegiatan">Kegiatan</TabsTrigger>
           <TabsTrigger value="berita" data-testid="admin-tab-berita">Berita</TabsTrigger>
+          <TabsTrigger value="kegiatan" data-testid="admin-tab-kegiatan">Kalender</TabsTrigger>
           <TabsTrigger value="pendaftaran" data-testid="admin-tab-pendaftaran">Pendaftaran</TabsTrigger>
           <TabsTrigger value="profil" data-testid="admin-tab-profil">Profil Pondok</TabsTrigger>
+          <TabsTrigger value="lembaga" data-testid="admin-tab-lembaga">Jenjang</TabsTrigger>
         </TabsList>
-        <TabsContent value="santri"><SantriTab /></TabsContent>
-        <TabsContent value="lembaga"><LembagaTab /></TabsContent>
-        <TabsContent value="statistik"><StatistikNilai title="Rata-rata Nilai per Mata Pelajaran (Seluruh Lembaga)"/></TabsContent>
-        <TabsContent value="prestasi"><PrestasiTab /></TabsContent>
-        <TabsContent value="tabungan"><TabunganTab /></TabsContent>
-        <TabsContent value="kegiatan"><KegiatanTab /></TabsContent>
         <TabsContent value="berita"><BeritaTab /></TabsContent>
+        <TabsContent value="kegiatan"><KegiatanTab /></TabsContent>
         <TabsContent value="pendaftaran"><PendaftaranTab /></TabsContent>
         <TabsContent value="profil"><ProfilTab /></TabsContent>
+        <TabsContent value="lembaga"><LembagaTab /></TabsContent>
       </Tabs>
     </div>
   );
@@ -82,152 +55,6 @@ function StatCard({ label, value, icon: Icon }) {
   );
 }
 
-function SantriTab() {
-  const [items, setItems] = useState([]);
-  const [q, setQ] = useState("");
-  const [jenjang, setJenjang] = useState("all");
-  const [kelas, setKelas] = useState("all");
-  const [broadcasting, setBroadcasting] = useState(false);
-  const fileRef = useRef();
-  const photoInput = useRef();
-  const photoTargetId = useRef(null);
-
-  const load = () => api.get("/santri").then((r) => setItems(r.data));
-  useEffect(() => { load(); }, []);
-
-  const jenjangOptions = useMemo(() => Array.from(new Set(items.map(s => s.jenjang).filter(Boolean))), [items]);
-  const kelasOptions = useMemo(() => Array.from(new Set(items.map(s => s.kelas).filter(Boolean))), [items]);
-
-  const filtered = useMemo(() => {
-    const term = q.trim().toLowerCase();
-    return items.filter((s) => {
-      if (jenjang !== "all" && s.jenjang !== jenjang) return false;
-      if (kelas !== "all" && s.kelas !== kelas) return false;
-      if (!term) return true;
-      return [s.nis, s.nama, s.kode_unik, s.lembaga_nama].join(" ").toLowerCase().includes(term);
-    });
-  }, [items, q, jenjang, kelas]);
-
-  const downloadTemplate = () => {
-    const token = localStorage.getItem("token");
-    fetch(`${API_BASE}/santri/template`, { headers: { Authorization: `Bearer ${token}` } })
-      .then((r) => r.blob()).then((b) => {
-        const url = URL.createObjectURL(b);
-        const a = document.createElement("a"); a.href = url; a.download = "template_santri.xlsx"; a.click();
-      });
-  };
-
-  const upload = async (e) => {
-    const f = e.target.files[0]; if (!f) return;
-    const fd = new FormData(); fd.append("file", f);
-    try {
-      const { data } = await api.post("/santri/upload", fd);
-      toast.success(`Berhasil: ${data.inserted} baru, ${data.updated} diperbarui`);
-      if (data.errors?.length) toast.warning(`Catatan: ${data.errors.length} baris bermasalah`);
-      load();
-    } catch (err) { toast.error(formatErr(err)); }
-    e.target.value = "";
-  };
-
-  const openPhoto = (id) => { photoTargetId.current = id; photoInput.current.click(); };
-  const uploadPhoto = async (e) => {
-    const f = e.target.files[0]; const id = photoTargetId.current;
-    if (!f || !id) return;
-    const fd = new FormData(); fd.append("file", f);
-    try {
-      const { data } = await api.post(`/santri/${id}/foto`, fd);
-      toast.success("Foto santri berhasil diunggah");
-      load();
-    } catch (err) { toast.error(formatErr(err)); }
-    e.target.value = "";
-  };
-
-  const broadcastRapor = async () => {
-    if (!window.confirm("Kirim rapor PDF ke seluruh wali via WhatsApp?")) return;
-    setBroadcasting(true);
-    try {
-      const { data } = await api.post("/rapor/broadcast");
-      const suffix = data.wa_enabled ? `Terkirim ${data.wa_terkirim}/${data.total_pesan} pesan` : "Twilio belum aktif — rapor sudah tersimpan di cloud";
-      toast.success(`Broadcast selesai · ${suffix}`);
-    } catch (err) { toast.error(formatErr(err)); }
-    finally { setBroadcasting(false); }
-  };
-
-  return (
-    <Card className="rounded-2xl">
-      <CardContent className="p-6">
-        <div className="flex items-center justify-between mb-5 flex-wrap gap-2">
-          <div>
-            <h3 className="font-display text-xl font-semibold text-slate-900">Data Induk Santri</h3>
-            <p className="text-sm text-slate-500">Upsert berbasis NIS – aman untuk pembaruan tanpa memutus akun Wali.</p>
-          </div>
-          <div className="flex gap-2 flex-wrap">
-            <Button data-testid="admin-broadcast-rapor" variant="outline" onClick={broadcastRapor} disabled={broadcasting} className="border-emerald-200 text-emerald-800 hover:bg-emerald-50">
-              <Send className="w-4 h-4 mr-2"/> {broadcasting ? "Mengirim..." : "Broadcast Rapor WA"}
-            </Button>
-            <Button data-testid="admin-template-santri" variant="outline" onClick={downloadTemplate}><Download className="w-4 h-4 mr-2"/> Template</Button>
-            <Button data-testid="admin-upload-santri" onClick={() => fileRef.current.click()} className="bg-emerald-700 hover:bg-emerald-800"><Upload className="w-4 h-4 mr-2"/> Unggah Excel</Button>
-            <input ref={fileRef} type="file" accept=".xlsx,.xls" hidden onChange={upload} />
-            <input ref={photoInput} type="file" accept="image/*" hidden onChange={uploadPhoto} />
-          </div>
-        </div>
-        <div className="flex gap-3 mb-4 flex-wrap">
-          <div className="relative flex-1 min-w-[220px]">
-            <Search className="w-4 h-4 absolute left-3 top-1/2 -translate-y-1/2 text-slate-400" />
-            <Input data-testid="admin-santri-search" placeholder="Cari NIS, nama, kode unik, lembaga..." value={q} onChange={(e) => setQ(e.target.value)} className="pl-9" />
-          </div>
-          <Select value={jenjang} onValueChange={setJenjang}>
-            <SelectTrigger data-testid="admin-santri-filter-jenjang" className="w-[160px]"><SelectValue placeholder="Semua Jenjang"/></SelectTrigger>
-            <SelectContent>
-              <SelectItem value="all">Semua Jenjang</SelectItem>
-              {jenjangOptions.map((j) => <SelectItem key={j} value={j}>{j}</SelectItem>)}
-            </SelectContent>
-          </Select>
-          <Select value={kelas} onValueChange={setKelas}>
-            <SelectTrigger data-testid="admin-santri-filter-kelas" className="w-[160px]"><SelectValue placeholder="Semua Kelas"/></SelectTrigger>
-            <SelectContent>
-              <SelectItem value="all">Semua Kelas</SelectItem>
-              {kelasOptions.map((k) => <SelectItem key={k} value={k}>{k}</SelectItem>)}
-            </SelectContent>
-          </Select>
-          <div className="text-xs text-slate-500 self-center">Menampilkan {filtered.length} dari {items.length}</div>
-        </div>
-        <Table>
-          <TableHeader><TableRow>
-            <TableHead>Foto</TableHead>
-            <TableHead>NIS</TableHead><TableHead>Nama</TableHead><TableHead>Kode Unik</TableHead>
-            <TableHead>Lembaga</TableHead><TableHead>Kelas</TableHead><TableHead>Aksi</TableHead>
-          </TableRow></TableHeader>
-          <TableBody>
-            {filtered.map((s) => (
-              <TableRow key={s.id} data-testid={`santri-row-${s.nis}`}>
-                <TableCell>
-                  <Avatar className="w-10 h-10">
-                    <AvatarImage src={s.foto_url || undefined} alt={s.nama}/>
-                    <AvatarFallback className="bg-emerald-100 text-emerald-800 text-xs">{s.nama?.split(" ").map(w=>w[0]).slice(0,2).join("")}</AvatarFallback>
-                  </Avatar>
-                </TableCell>
-                <TableCell className="font-mono text-sm">{s.nis}</TableCell>
-                <TableCell className="font-medium">{s.nama}</TableCell>
-                <TableCell><Badge variant="outline" className="font-mono text-emerald-700 border-emerald-200 bg-emerald-50">{s.kode_unik}</Badge></TableCell>
-                <TableCell>{s.lembaga_nama}</TableCell>
-                <TableCell>{s.kelas}</TableCell>
-                <TableCell>
-                  <Button data-testid={`santri-photo-${s.nis}`} variant="outline" size="sm" onClick={() => openPhoto(s.id)}>
-                    <Camera className="w-3.5 h-3.5 mr-1"/> Foto
-                  </Button>
-                  <span className="ml-2"><KodeTautanButton santri={s}/></span>
-                </TableCell>
-              </TableRow>
-            ))}
-            {filtered.length === 0 && <TableRow><TableCell colSpan={7} className="text-center text-slate-500 py-8">Tidak ada santri yang cocok</TableCell></TableRow>}
-          </TableBody>
-        </Table>
-      </CardContent>
-    </Card>
-  );
-}
-
 function LembagaTab() {
   const [items, setItems] = useState([]);
   const [open, setOpen] = useState(false);
@@ -236,7 +63,7 @@ function LembagaTab() {
   useEffect(() => { load(); }, []);
   const submit = async (e) => {
     e.preventDefault();
-    try { await api.post("/lembaga", f); toast.success("Lembaga dibuat"); setOpen(false); setF({ nama:"", kode:"", email:"", password:"", deskripsi:"" }); load(); }
+    try { await api.post("/lembaga", f); toast.success("Jenjang dibuat"); setOpen(false); setF({ nama:"", kode:"", email:"", password:"", deskripsi:"" }); load(); }
     catch (err) { toast.error(formatErr(err)); }
   };
 
@@ -252,8 +79,6 @@ function LembagaTab() {
               <form onSubmit={submit} className="space-y-3">
                 <div className="space-y-1"><Label>Nama Lembaga</Label><Input data-testid="lembaga-nama" required value={f.nama} onChange={(e)=>setF({...f, nama:e.target.value})}/></div>
                 <div className="space-y-1"><Label>Kode (mis: ALH-SMA)</Label><Input data-testid="lembaga-kode" required value={f.kode} onChange={(e)=>setF({...f, kode:e.target.value})}/></div>
-                <div className="space-y-1"><Label>Email Operator</Label><Input data-testid="lembaga-email" type="email" required value={f.email} onChange={(e)=>setF({...f, email:e.target.value})}/></div>
-                <div className="space-y-1"><Label>Kata Sandi</Label><Input data-testid="lembaga-password" type="password" required minLength={6} value={f.password} onChange={(e)=>setF({...f, password:e.target.value})}/></div>
                 <div className="space-y-1"><Label>Deskripsi</Label><Textarea value={f.deskripsi} onChange={(e)=>setF({...f, deskripsi:e.target.value})}/></div>
                 <Button data-testid="lembaga-submit" type="submit" className="w-full bg-emerald-700 hover:bg-emerald-800">Simpan</Button>
               </form>

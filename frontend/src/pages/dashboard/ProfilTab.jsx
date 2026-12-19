@@ -75,7 +75,7 @@ function GaleriAdmin() {
           <div key={g.id} className="relative group rounded-xl overflow-hidden border border-slate-200" data-testid={`admin-galeri-${g.id}`}>
             <img src={g.image_url} alt={g.judul} className="w-full h-32 object-cover"/>
             {g.judul && <div className="text-xs p-2 text-slate-600 truncate">{g.judul}</div>}
-            <button onClick={() => hapus(g.id)} data-testid={`galeri-delete-${g.id}`} className="absolute top-2 right-2 bg-white/90 rounded-full p-1.5 text-red-600 opacity-0 group-hover:opacity-100 transition-opacity"><Trash2 className="w-4 h-4"/></button>
+            <button onClick={() => hapus(g.id)} data-testid={`galeri-delete-${g.id}`} className="absolute top-2 right-2 bg-white/90 rounded-full p-1.5 text-red-600 md:opacity-0 md:group-hover:opacity-100 transition-opacity"><Trash2 className="w-4 h-4"/></button>
           </div>
         ))}
       </div>

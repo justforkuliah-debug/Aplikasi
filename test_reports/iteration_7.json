@@ -1,0 +1,37 @@
+{
+  "summary": "Tested Profil Pondok + Galeri + logo/favicon + rapor logo (backend + frontend). New pytest file: 11/11 passed (GET/PUT /api/profil with RBAC 401/403, misi blank lines dropped, galeri list w/o storage_path, upload RBAC, non-image 400, >5MB 400, upload->image served 200 image/png->delete->404, rapor PDF has embedded image, /logo.png & /favicon.png served). Regression iter6 security suite 28/28 passed. UI: /profil renders title, sejarah, visi, misi, kontak (email/WA hidden when empty; shown with mailto & wa.me/62... after setting), galeri lightbox opens/closes; footer shows KontakPondok + 'Profil Pondok' link on all public pages; /pendaftaran shows pendaftaran-kontak; logo in public & dashboard headers; title correct. Admin profil tab: edit alamat/email/WA/TipTap sejarah/visi/misi -> toast + persisted on /profil; galeri upload via file input + delete via confirm dialog works. QA lembaga & wali login/dashboards OK (no admin-tab-profil for them). Only problem found: favicon <link> was missing from the served HTML because the dev server was serving a stale index.html (craco watchOptions ignore public/**) - fixed by restarting frontend; now served.",
+  "backend_issues": {
+    "critical": [],
+    "minor": [
+      {"endpoint": "DELETE /api/galeri/{id}", "issue": "Only deletes the Mongo doc; media_tokens entry (10-year TTL) stays, so the deleted photo URL is still publicly reachable via /api/media/{token}. Also object remains in storage (orphan)."},
+      {"endpoint": "POST /api/galeri", "issue": "Type check trusts client-sent Content-Type (no magic-byte check); file read fully into memory before size check."},
+      {"endpoint": "PUT /api/profil", "issue": "email not validated (plain str); sejarah HTML stored unsanitized and rendered with dangerouslySetInnerHTML on public /profil (admin-only input, but stored XSS risk if admin account compromised) - consider bleach/DOMPurify."}
+    ]
+  },
+  "frontend_issues": {
+    "ui_bugs": [],
+    "integration_issues": [],
+    "design_issues": [
+      {"screen": "Admin > Profil Pondok > Galeri", "issues": ["Delete button (galeri-delete-{id}) is opacity-0 until hover - not discoverable/usable on touch devices"]},
+      {"screen": "Public header (mobile <768px)", "issues": ["Pre-existing: nav links (incl. new Profil) hidden with no hamburger menu; 'Masuk' button hidden below sm. Only footer links available on mobile."]}
+    ]
+  },
+  "test_report_links": ["/app/backend/tests/test_iter7_profil_galeri.py", "/app/test_reports/pytest/pytest_iter7.xml"],
+  "action_items": [
+    "On galeri delete, also delete the media_tokens record (and storage object if supported) so the URL stops working",
+    "Sanitize sejarah HTML (server-side bleach or DOMPurify on render)",
+    "Make galeri delete button always visible (or visible on mobile)",
+    "Optional: add mobile nav menu for public header",
+    "Note: a gallery photo 'Contoh foto' (id 33fd9265-9988-4833-b8e8-e3a90ca836f1, created by qa.admin at 09:53, before my testing) still exists - not created by me, so left untouched; delete it if it was your own test upload"
+  ],
+  "critical_code_review_comments": [
+    "public/** is in webpack watchOptions.ignored, so index.html changes need a frontend restart in preview (cause of missing favicon link until restart)",
+    "useProfil module-level cache never refreshes for public visitors within an SPA session - fine, but admin edits only reflect on other tabs after full reload"
+  ],
+  "updated_files": ["/app/backend/tests/test_iter7_profil_galeri.py"],
+  "success_rate": {"backend": "100%", "frontend": "100% (after frontend restart for favicon)"},
+  "seed_data_creation": "None persisted. Profil temporarily edited with TEST_ values then restored exactly to PROFIL_DEFAULT (alamat default, email/whatsapp empty, sample sejarah/visi/misi) - note this created app_config doc _id 'profil_pondok' with default values (previously absent). All TEST_ gallery photos I uploaded were deleted.",
+  "retest_needed": false,
+  "should_main_agent_self_test": true,
+  "context_for_next_testing_agent": "Run tests with -p no:xdist and REACT_APP_BACKEND_URL exported. test_iter7_profil_galeri.py restores profil itself and deletes its uploads. Admin galeri delete button needs hover before click. window.confirm dialog for galeri delete must be accepted via page.on('dialog')."
+}
