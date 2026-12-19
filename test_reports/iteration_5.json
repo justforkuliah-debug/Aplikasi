@@ -1,0 +1,48 @@
+{
+  "summary": "Iteration 5: tested Absensi Excel upload, Prestasi Santri (with certificate upload via object storage), Buku Tabungan, plus regression. Backend: new file test_iter5_prestasi_tabungan_absensi.py (19 tests) + existing backend_test.py (63) -> 80 passed/1 skipped/2 failed; both failures are real bugs in /api/absensi/upload parsing. Frontend: wali (prestasi 2 items + cert thumbnail loads 200, saldo Rp 45.000, 3 transactions, no add/top-up controls), lembaga (template download, Excel upload with toasts, add prestasi with PNG cert, setor/tarik saldo updates 45k->60k->55k, overdraw error toast), admin (add+delete prestasi, setor, statistik/kegiatan/santri/berita tabs, /kalender page) all working.",
+  "backend_issues": {
+    "critical": [],
+    "minor": [
+      {"endpoint": "POST /api/absensi/upload", "issue": "Blank 'tanggal' cell is not rejected: pd.to_datetime(NaN) -> NaT, NaT.date().isoformat() == 'NaT', so a row with tanggal='NaT' gets stored (diproses=1, no error). Fix: check pd.isna(tgl_raw) / pd.isna(parsed) and append error."},
+      {"endpoint": "POST /api/absensi/upload (also /api/nilai/upload, /api/santri/upload use same read_excel)", "issue": "If any row has a blank NIS (or teacher types NIS as number), pandas parses the column as float -> NIS becomes '20240001.0' and ALL rows fail with 'NIS 20240001.0 bukan milik lembaga Anda'. Leading zeros are also lost for numeric cells. Fix: pd.read_excel(..., dtype={'nis': str}) and strip a trailing '.0'; skip rows where nis is NaN/empty."},
+      {"endpoint": "POST /api/tabungan/transaksi", "issue": "Saldo check + insert is not atomic (read aggregate then insert) - two concurrent 'tarik' can overdraw. Error message formats amount as 'Rp 55,000' (US comma) while UI uses 'Rp 55.000'."},
+      {"endpoint": "DELETE /api/prestasi/{id}", "issue": "Deletes doc only; certificate object & media token (1-year TTL, publicly accessible) remain orphaned."},
+      {"endpoint": "POST /api/prestasi", "issue": "kategori/tingkat/tanggal are free strings (no Literal/format validation); invalid status rows in absensi upload are listed in errors but not counted in 'dilewati'."}
+    ]
+  },
+  "frontend_issues": {
+    "ui_bugs": [
+      {"component": "WaliDashboard AnakDetail PrestasiCard/TabunganCard", "issue": "No loading state: initial state is []/{saldo:0}, so 'Prestasi (0) / Belum ada prestasi tercatat' and 'Rp 0 / Belum ada transaksi' are shown for ~1-2s before data arrives - misleading for wali (observed in test).", "selector": "[data-testid=wali-prestasi-empty-20240001], [data-testid=wali-saldo-20240001]", "priority": "LOW"}
+    ],
+    "integration_issues": [
+      {"flow": "Absensi Excel upload (AbsensiTab)", "issue": "Toast shows only counts ('1 baris dilewati'); response.errors (which NIS / which row / invalid status) are never shown to the user, and the manual grid isn't refreshed after upload.", "affected_selectors": ["[data-testid=absensi-upload-excel]"]},
+      {"flow": "PrestasiTab delete", "issue": "del() has no try/catch - API error leads to unhandled rejection and no toast.", "affected_selectors": ["[data-testid^=prestasi-del-]"]}
+    ],
+    "design_issues": [
+      {"screen": "PrestasiTab dialog / AbsensiTab", "issues": ["Uses native <input type=date> instead of shadcn Calendar/DatePicker", "Tingkat Select has no data-testid"]},
+      {"screen": "AbsensiTab", "issues": ["Default tanggal uses new Date().toISOString() (UTC) - before 07:00 WIB it defaults to yesterday"]}
+    ]
+  },
+  "test_report_links": ["/app/backend/tests/test_iter5_prestasi_tabungan_absensi.py", "/app/backend/tests/backend_test.py", "/app/test_reports/pytest/pytest_iter5.xml"],
+  "action_items": [
+    "Fix /api/absensi/upload: reject blank/invalid tanggal (NaT) rows with an error",
+    "Read Excel with dtype={'nis': str} (absensi, nilai, santri uploads) and normalize '.0'; skip blank NIS rows",
+    "Show upload errors list in AbsensiTab (e.g. toast description or inline list) and refresh grid after upload",
+    "Add loading state in Wali PrestasiCard/TabunganCard to avoid flashing 'Rp 0 / Belum ada'",
+    "Optional: atomic tarik check, cleanup media on prestasi delete, try/catch in PrestasiTab del, id-ID number format in saldo error"
+  ],
+  "critical_code_review_comments": [
+    "server.py is ~1400 lines - split into routers (absensi, prestasi, tabungan, rapor, media)",
+    "Excel upload parsing duplicated across 3 endpoints - extract a helper that reads with dtype=str and handles NaN",
+    "Tabungan saldo computed by aggregation each call - fine for MVP; add index on tabungan.santri_id and prestasi.santri_id",
+    "Test file backend_test.py still has a hardcoded default BASE_URL fallback (previous iteration)"
+  ],
+  "updated_files": ["/app/backend/tests/test_iter5_prestasi_tabungan_absensi.py"],
+  "success_rate": {"backend": "97.5% (80/82 executed; 2 failures = absensi upload parsing bugs)", "frontend": "100% of requested flows working (minor UX issues noted)"},
+  "test_credentials": "admin@pesantren.id/admin123, lembaga@pesantren.id/lembaga123, wali@pesantren.id/wali123",
+  "seed_data_creation": "None left behind. Tests insert a TEST_Foreign santri (foreign lembaga_id) directly in Mongo for cross-lembaga 403 checks and delete it by id; all TEST_ prestasi/tabungan/absensi created by tests and UI were deleted by id. SANTRI001 saldo back to Rp 45.000 with original 2 prestasi.",
+  "retest_needed": true,
+  "should_main_agent_self_test": true,
+  "context_for_next_testing_agent": "Run: REACT_APP_BACKEND_URL=... pytest /app/backend/tests -p no:xdist. test_absensi_upload_blank_tanggal and test_absensi_upload_nis_float_when_blank_row should pass after fix. Rapor PDF text checked with pdftotext (pypdf not installed). Wali cards load async - wait for wali-prestasi-item-* before asserting.",
+  "rca of the issue": "absensi_upload uses pd.read_excel without dtype, so numeric NIS column becomes float64 when any NaN present -> str(20240001.0) mismatch; and pd.to_datetime(NaN) returns NaT without raising, so the try/except never triggers and 'NaT' is stored as date."
+}

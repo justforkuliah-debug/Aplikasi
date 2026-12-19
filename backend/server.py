@@ -444,11 +444,18 @@ async def santri_template(_: dict = Depends(require_roles("admin"))):
         media_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
         headers={"Content-Disposition": "attachment; filename=template_santri.xlsx"})
 
+def _read_excel_str(content: bytes) -> "pd.DataFrame":
+    df = pd.read_excel(io.BytesIO(content), dtype=str).fillna("")
+    df.columns = df.columns.str.lower().str.strip()
+    if "nis" in df.columns:
+        df["nis"] = df["nis"].str.strip().str.replace(r"\.0$", "", regex=True)
+    return df
+
 @api.post("/santri/upload")
 async def upload_santri(file: UploadFile = File(...), _: dict = Depends(require_roles("admin"))):
     content = await file.read()
     try:
-        df = pd.read_excel(io.BytesIO(content))
+        df = _read_excel_str(content)
     except Exception as e:
         raise HTTPException(400, f"File Excel tidak valid: {e}")
     required = {"nis", "nama", "kode_unik", "lembaga_kode", "jenjang"}
@@ -512,7 +519,7 @@ async def nilai_template(user: dict = Depends(require_roles("lembaga"))):
 async def upload_nilai(file: UploadFile = File(...), user: dict = Depends(require_roles("lembaga"))):
     content = await file.read()
     try:
-        df = pd.read_excel(io.BytesIO(content))
+        df = _read_excel_str(content)
     except Exception as e:
         raise HTTPException(400, f"File Excel tidak valid: {e}")
     df.columns = df.columns.str.lower()
@@ -1051,7 +1058,7 @@ async def absensi_template(user: dict = Depends(require_roles("lembaga"))):
 async def absensi_upload(file: UploadFile = File(...), user: dict = Depends(require_roles("lembaga"))):
     content = await file.read()
     try:
-        df = pd.read_excel(io.BytesIO(content))
+        df = _read_excel_str(content)
     except Exception as e:
         raise HTTPException(400, f"File Excel tidak valid: {e}")
     df.columns = df.columns.str.lower()
@@ -1062,8 +1069,11 @@ async def absensi_upload(file: UploadFile = File(...), user: dict = Depends(requ
     processed, skipped, errors = 0, 0, []
     for idx, row in df.iterrows():
         nis = str(row.get("nis", "")).strip()
+        if not nis:
+            continue
         status = str(row.get("status", "")).strip().lower()
         if status not in valid:
+            skipped += 1
             errors.append(f"Baris {idx+2}: status '{status}' tidak valid")
             continue
         santri = await db.santri.find_one({"nis": nis})
@@ -1073,9 +1083,12 @@ async def absensi_upload(file: UploadFile = File(...), user: dict = Depends(requ
         # normalize tanggal
         tgl_raw = row.get("tanggal", "")
         try:
-            tgl = pd.to_datetime(tgl_raw).date().isoformat()
+            parsed = pd.to_datetime(tgl_raw)
+            if pd.isna(parsed):
+                raise ValueError("kosong")
+            tgl = parsed.date().isoformat()
         except Exception:
-            errors.append(f"Baris {idx+2}: tanggal tidak valid"); continue
+            skipped += 1; errors.append(f"Baris {idx+2}: tanggal tidak valid"); continue
         doc = {
             "santri_id": santri["id"], "nis": nis, "lembaga_id": user["lembaga_id"],
             "tanggal": tgl, "semester": str(row.get("semester","")).strip(),

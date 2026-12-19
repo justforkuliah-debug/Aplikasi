@@ -37,11 +37,13 @@ export default function AbsensiTab() {
     try {
       const { data } = await api.post("/absensi/upload", fd);
       toast.success(`Absensi Excel diproses: ${data.diproses} baris`);
-      if (data.dilewati > 0) toast.warning(`${data.dilewati} baris dilewati`);
+      if (data.errors?.length) toast.warning(`${data.dilewati} baris dilewati`, { description: data.errors.slice(0, 5).join(" · ") + (data.errors.length > 5 ? ` · +${data.errors.length - 5} lainnya` : ""), duration: 10000 });
+      setReloadKey((k) => k + 1);
     } catch (err) { toast.error(formatErr(err)); }
     e.target.value = "";
   };
 
+  const [reloadKey, setReloadKey] = useState(0);
   useEffect(() => {
     api.get("/santri").then((r) => {
       setSantri(r.data);
@@ -63,7 +65,7 @@ export default function AbsensiTab() {
         return merged;
       });
     }).catch(() => {});
-  }, [tanggal]);
+  }, [tanggal, reloadKey]);
 
   const setStatus = (id, status) => setRows((prev) => ({ ...prev, [id]: { ...prev[id], status } }));
   const setCatatan = (id, catatan) => setRows((prev) => ({ ...prev, [id]: { ...prev[id], catatan } }));

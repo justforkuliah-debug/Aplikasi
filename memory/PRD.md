@@ -53,6 +53,13 @@ Website Sekolah/Pesantren dinamis. Frontend React (Bahasa Indonesia, nuansa Isla
 - ✅ Kalender Kegiatan: collection `kegiatan` (5 kategori), CRUD admin, halaman publik `/kalender`, widget "Kegiatan Mendatang" di Wali dashboard, link nav baru
 - ✅ 62/62 backend tests pass (+14 baru), full frontend flow lulus
 
+### Iterasi 5 (19 Dec 2026)
+- ✅ Absensi Excel: `/api/absensi/template` + `/api/absensi/upload` (upsert santri+tanggal, error per baris tampil di toast, grid refresh). Excel dibaca sebagai teks (`_read_excel_str`) untuk santri/nilai/absensi → NIS tidak jadi float, baris kosong dilewati, tanggal kosong ditolak
+- ✅ Prestasi Santri: collection `prestasi`, sertifikat JPG/PNG via Emergent Object Storage (`/api/media/{token}`), tab Prestasi di Admin & Lembaga, kartu Prestasi hanya di dashboard Wali (tanpa profil publik), tercantum di Rapor PDF
+- ✅ Buku Tabungan: collection `tabungan` (setor/tarik, cek saldo), tab Tabungan di Admin & Lembaga; Wali hanya lihat saldo & riwayat (tanpa top-up online)
+- ✅ 81 backend tests pass (1 skip), semua flow frontend lulus (iteration_5)
+- Belum dikerjakan (temuan minor): loading state kartu Wali, tarik saldo non-atomik, sertifikat tak terhapus dari storage saat prestasi dihapus, try/catch hapus prestasi, format angka id-ID di pesan error saldo
+
 ## Backlog (P1/P2)
 - P1: Isi env `TWILIO_ACCOUNT_SID`, `TWILIO_AUTH_TOKEN`, `TWILIO_WHATSAPP_NUMBER` untuk aktifkan pengiriman WA nyata (kode sudah siap, hanya perlu credential).
 - P1: Password reset flow, rate limiting login/register.
