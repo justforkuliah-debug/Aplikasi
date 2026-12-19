@@ -1,7 +1,7 @@
 import { useAuth } from "@/context/AuthContext";
 import { Link, useLocation, useNavigate } from "react-router-dom";
 import { Button } from "@/components/ui/button";
-import { Moon, LogOut, Home } from "lucide-react";
+import { LogOut, Home } from "lucide-react";
 import AdminDashboard from "@/pages/dashboard/AdminDashboard";
 import LembagaDashboard from "@/pages/dashboard/LembagaDashboard";
 import WaliDashboard from "@/pages/dashboard/WaliDashboard";
@@ -20,7 +20,7 @@ export default function DashboardLayout() {
       <header className="bg-white border-b border-slate-200 sticky top-0 z-30">
         <div className="max-w-7xl mx-auto px-6 h-16 flex items-center justify-between">
           <Link to="/" className="flex items-center gap-2">
-            <div className="w-9 h-9 rounded-xl bg-emerald-700 grid place-items-center text-white"><Moon className="w-5 h-5"/></div>
+            <img src="/logo.png" alt="Logo Al-Jauhar" className="w-10 h-10"/>
             <div className="leading-tight">
               <div className="font-display font-bold text-slate-900">Al-Jauhar</div>
               <div className="text-[10px] uppercase tracking-[0.2em] text-emerald-700 font-semibold">{roleLabel}</div>

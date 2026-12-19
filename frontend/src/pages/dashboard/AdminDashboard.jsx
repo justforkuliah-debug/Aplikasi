@@ -17,6 +17,7 @@ import StatistikNilai from "@/components/StatistikNilai";
 import KegiatanTab from "@/pages/dashboard/KegiatanTab";
 import PrestasiTab from "@/pages/dashboard/PrestasiTab";
 import TabunganTab from "@/pages/dashboard/TabunganTab";
+import ProfilTab from "@/pages/dashboard/ProfilTab";
 import { KodeTautanButton } from "@/components/KodeTautanButton";
 import { toast } from "sonner";
 import { Download, Upload, Plus, Users, Building2, FileText, Newspaper, Search, Camera, Send } from "lucide-react";
@@ -51,6 +52,7 @@ export default function AdminDashboard() {
           <TabsTrigger value="kegiatan" data-testid="admin-tab-kegiatan">Kegiatan</TabsTrigger>
           <TabsTrigger value="berita" data-testid="admin-tab-berita">Berita</TabsTrigger>
           <TabsTrigger value="pendaftaran" data-testid="admin-tab-pendaftaran">Pendaftaran</TabsTrigger>
+          <TabsTrigger value="profil" data-testid="admin-tab-profil">Profil Pondok</TabsTrigger>
         </TabsList>
         <TabsContent value="santri"><SantriTab /></TabsContent>
         <TabsContent value="lembaga"><LembagaTab /></TabsContent>
@@ -60,6 +62,7 @@ export default function AdminDashboard() {
         <TabsContent value="kegiatan"><KegiatanTab /></TabsContent>
         <TabsContent value="berita"><BeritaTab /></TabsContent>
         <TabsContent value="pendaftaran"><PendaftaranTab /></TabsContent>
+        <TabsContent value="profil"><ProfilTab /></TabsContent>
       </Tabs>
     </div>
   );

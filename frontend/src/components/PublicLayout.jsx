@@ -1,7 +1,8 @@
 import { Link, useLocation } from "react-router-dom";
 import { useAuth } from "@/context/AuthContext";
 import { Button } from "@/components/ui/button";
-import { Moon, BookOpen, Newspaper, ScrollText, LogIn, Calendar } from "lucide-react";
+import { BookOpen, Newspaper, ScrollText, LogIn, Calendar, Landmark } from "lucide-react";
+import { KontakPondok } from "@/components/KontakPondok";
 
 export default function PublicLayout({ children }) {
   const { user } = useAuth();
@@ -23,9 +24,7 @@ export default function PublicLayout({ children }) {
       <header className="sticky top-0 z-40 bg-white/90 backdrop-blur border-b border-slate-200">
         <div className="max-w-7xl mx-auto px-6 h-16 flex items-center justify-between">
           <Link to="/" className="flex items-center gap-2" data-testid="nav-home-logo">
-            <div className="w-9 h-9 rounded-xl bg-emerald-700 grid place-items-center text-white">
-              <Moon className="w-5 h-5" />
-            </div>
+            <img src="/logo.png" alt="Logo Al-Jauhar" className="w-10 h-10" />
             <div className="leading-tight">
               <div className="font-display text-lg font-bold text-slate-900">Al-Jauhar</div>
               <div className="text-[10px] uppercase tracking-[0.2em] text-emerald-700 font-semibold">Portal Pesantren</div>
@@ -33,6 +32,7 @@ export default function PublicLayout({ children }) {
           </Link>
           <nav className="hidden md:flex items-center gap-1">
             {navItem("/", "Beranda", BookOpen)}
+            {navItem("/profil", "Profil", Landmark)}
             {navItem("/berita", "Berita", Newspaper)}
             {navItem("/kalender", "Kalender", Calendar)}
             {navItem("/pendaftaran", "Pendaftaran", ScrollText)}
@@ -61,6 +61,7 @@ export default function PublicLayout({ children }) {
           <div>
             <div className="label-eyebrow mb-3">Tautan</div>
             <ul className="space-y-2 text-sm">
+              <li><Link to="/profil" className="text-slate-600 hover:text-emerald-700">Profil Pondok</Link></li>
               <li><Link to="/berita" className="text-slate-600 hover:text-emerald-700">Berita</Link></li>
               <li><Link to="/pendaftaran" className="text-slate-600 hover:text-emerald-700">Pendaftaran Online</Link></li>
               <li><Link to="/login" className="text-slate-600 hover:text-emerald-700">Portal Nilai</Link></li>
@@ -68,7 +69,7 @@ export default function PublicLayout({ children }) {
           </div>
           <div>
             <div className="label-eyebrow mb-3">Kontak</div>
-            <p className="text-sm text-slate-600">Tungkaran<br />0812-0000-0000</p>
+            <KontakPondok />
           </div>
         </div>
         <div className="border-t border-slate-100 py-4 text-center text-xs text-slate-400">© 2026 Pondok Pesantren Al-Jauhar Tungkaran. Hak cipta dilindungi.</div>

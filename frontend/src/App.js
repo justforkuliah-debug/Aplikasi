@@ -2,6 +2,7 @@ import { BrowserRouter, Routes, Route, Navigate } from "react-router-dom";
 import { AuthProvider, useAuth } from "@/context/AuthContext";
 import { Toaster } from "@/components/ui/sonner";
 import Landing from "@/pages/Landing";
+import ProfilPondok from "@/pages/ProfilPondok";
 import Berita from "@/pages/Berita";
 import BeritaDetail from "@/pages/BeritaDetail";
 import Kalender from "@/pages/Kalender";
@@ -23,6 +24,7 @@ function AppRoutes() {
   return (
     <Routes>
       <Route path="/" element={<Landing />} />
+      <Route path="/profil" element={<ProfilPondok />} />
       <Route path="/berita" element={<Berita />} />
       <Route path="/berita/:id" element={<BeritaDetail />} />
       <Route path="/kalender" element={<Kalender />} />

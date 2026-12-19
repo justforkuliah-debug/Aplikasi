@@ -9,6 +9,7 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@
 import { toast } from "sonner";
 import { api, formatErr } from "@/lib/api";
 import { CheckCircle2 } from "lucide-react";
+import { KontakPondok } from "@/components/KontakPondok";
 
 export default function Pendaftaran() {
   const [f, setF] = useState({
@@ -37,6 +38,7 @@ export default function Pendaftaran() {
           <div className="w-16 h-16 rounded-full bg-emerald-100 grid place-items-center mx-auto"><CheckCircle2 className="w-8 h-8 text-emerald-700" /></div>
           <h1 className="font-display text-3xl font-bold text-slate-900 mt-6">Alhamdulillah!</h1>
           <p className="text-slate-600 mt-3">Pendaftaran Anda telah kami terima. Tim Pondok Pesantren Al-Jauhar Tungkaran akan menghubungi {f.no_hp_wali} dalam 1×24 jam.</p>
+          <div className="mt-8 text-left inline-block"><KontakPondok/></div>
         </div>
       </PublicLayout>
     );
@@ -48,6 +50,10 @@ export default function Pendaftaran() {
         <div className="label-eyebrow mb-2">Formulir Online</div>
         <h1 className="font-display text-4xl md:text-5xl font-bold text-slate-900">Pendaftaran Santri Baru</h1>
         <p className="text-slate-600 mt-3">Isi data berikut dengan benar. Anda tidak perlu login untuk mendaftar.</p>
+        <div className="mt-6 rounded-2xl bg-emerald-50 border border-emerald-100 p-5" data-testid="pendaftaran-kontak">
+          <div className="text-sm font-semibold text-emerald-900 mb-2">Butuh bantuan? Hubungi pondok:</div>
+          <KontakPondok/>
+        </div>
 
         <Card className="mt-10 rounded-2xl">
           <CardContent className="p-6 md:p-8">

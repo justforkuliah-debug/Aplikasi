@@ -313,6 +313,14 @@ class AbsensiBatchIn(BaseModel):
     semester: str
     rows: List[AbsensiRowIn]
 
+class ProfilPondokIn(BaseModel):
+    alamat: str = ""
+    email: str = ""
+    whatsapp: str = ""
+    sejarah: str = ""
+    visi: str = ""
+    misi: List[str] = []
+
 class KegiatanIn(BaseModel):
     judul: str
     deskripsi: Optional[str] = ""
@@ -653,6 +661,12 @@ async def _build_rapor_pdf(santri_id: str) -> Optional[bytes]:
     sub_style = ParagraphStyle('s', parent=styles['Normal'], textColor=colors.HexColor('#64748B'), fontSize=10, spaceAfter=12)
     label_style = ParagraphStyle('l', parent=styles['Normal'], fontSize=9, textColor=colors.HexColor('#64748B'))
     story = []
+    logo_path = ROOT_DIR / "assets" / "logo.png"
+    if logo_path.exists():
+        logo = RLImage(str(logo_path), width=2.2*cm, height=2.2*cm)
+        logo.hAlign = "CENTER"
+        story.append(logo)
+        story.append(Spacer(1, 0.2*cm))
     story.append(Paragraph("PONDOK PESANTREN AL-JAUHAR TUNGKARAN", title_style))
     story.append(Paragraph("Rapor Nilai Semester · Portal Pesantren Al-Jauhar Tungkaran", sub_style))
 
@@ -836,6 +850,64 @@ async def broadcast_rapor(_: dict = Depends(require_roles("admin"))):
             if r["sent"]:
                 total_terkirim += 1
     return {"message": "Broadcast rapor selesai", "total_wali": total_wali, "total_pesan": total_pesan, "wa_terkirim": total_terkirim, "wa_enabled": TWILIO_ENABLED}
+
+# ---------- Profil Pondok & Galeri ----------
+PROFIL_DEFAULT = {
+    "alamat": "Jl. Padang Anyar RT.006 RW.000, Desa Tungkaran, Kecamatan Martapura, Kabupaten Banjar, Kalimantan Selatan",
+    "email": "",
+    "whatsapp": "",
+    "sejarah": "<p><em>(Contoh — silakan ganti dari Dashboard Admin › Profil Pondok.)</em></p><p>Pondok Pesantren Al-Jauhar Tungkaran berdiri di Desa Tungkaran, Martapura, sebagai tempat menimba ilmu agama dan ilmu umum bagi generasi muda Kalimantan Selatan.</p>",
+    "visi": "(Contoh) Menjadi pondok pesantren yang melahirkan generasi Qurani, berakhlak mulia, berilmu, dan mandiri.",
+    "misi": [
+        "(Contoh) Menyelenggarakan pendidikan Al-Qur'an dan kitab kuning yang berkualitas",
+        "Membina akhlakul karimah dalam kehidupan sehari-hari santri",
+        "Memadukan ilmu agama dan ilmu umum",
+    ],
+}
+
+@api.get("/profil")
+async def get_profil():
+    doc = await db.app_config.find_one({"_id": "profil_pondok"}, {"_id": 0})
+    return {**PROFIL_DEFAULT, **(doc or {})}
+
+@api.put("/profil")
+async def update_profil(body: ProfilPondokIn, user: dict = Depends(require_roles("admin"))):
+    data = body.model_dump()
+    data["misi"] = [m.strip() for m in data["misi"] if m.strip()]
+    data["updated_at"] = now_utc().isoformat()
+    await db.app_config.update_one({"_id": "profil_pondok"}, {"$set": data}, upsert=True)
+    return await get_profil()
+
+@api.get("/galeri")
+async def list_galeri():
+    return await db.galeri.find({}, {"_id": 0, "storage_path": 0}).sort("created_at", -1).to_list(200)
+
+@api.post("/galeri")
+async def upload_galeri(judul: str = Form(""), foto: UploadFile = File(...), user: dict = Depends(require_roles("admin"))):
+    data = await foto.read()
+    ct = foto.content_type or ""
+    if ct not in ("image/jpeg", "image/png", "image/webp"):
+        raise HTTPException(400, "Foto harus JPG, PNG, atau WEBP")
+    if len(data) > 5 * 1024 * 1024:
+        raise HTTPException(400, "Foto maksimal 5MB")
+    path = f"{APP_PREFIX}/galeri/{uuid.uuid4().hex}.{ct.split('/')[-1]}"
+    try:
+        put_object(path, data, ct)
+    except Exception as e:
+        raise HTTPException(500, f"Gagal upload foto: {e}")
+    token = await create_media_token(path, ct, ttl_seconds=60*60*24*365*10)
+    doc = {"id": str(uuid.uuid4()), "judul": judul.strip(), "image_url": public_media_url(token),
+           "storage_path": path, "created_by": user["email"], "created_at": now_utc().isoformat()}
+    await db.galeri.insert_one(doc)
+    return {k: v for k, v in doc.items() if k not in ("_id", "storage_path")}
+
+@api.delete("/galeri/{foto_id}")
+async def delete_galeri(foto_id: str, user: dict = Depends(require_roles("admin"))):
+    res = await db.galeri.delete_one({"id": foto_id})
+    if not res.deleted_count:
+        raise HTTPException(404, "Foto tidak ditemukan")
+    return {"message": "Foto dihapus"}
+
 
 # ---------- Wali link (kode tautan sekali pakai) ----------
 LINK_CODE_ALPHABET = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789"
