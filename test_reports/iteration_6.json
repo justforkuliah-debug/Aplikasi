@@ -1,0 +1,47 @@
+{
+  "summary": "Iteration 6: security-fix verification. Backend: new test_iter6_security.py (28 tests) all pass; legacy backend_test.py + test_iter5 migrated to QA accounts / Mongo-read OTPs / kode_tautan -> full suite 109 passed, 1 skipped. Fix1 (old default logins 401), Fix2 (no demo_otp/OTP value in register/login/resend/forgot; 5-wrong-attempt invalidation on verify & reset; reset min 8 chars; OTP single-use), Fix3 (JWT forged with .env secret / common secrets / alg=none -> 401 'Token tidak valid'; random secret in db.app_config), Fix4 (kode_unik rejected; lembaga 403 on foreign santri, wali 403; XXXX-XXXX-XXXX format, 30d expiry, stored hashed, case/dash-insensitive, one-time, regenerate invalidates old, expired rejected) all verified. Frontend: no 'Mode Demo'/OTP on Register/VerifyOtp/Login(unverified)/ResetPassword; Kode Tautan dialog works from Lembaga and Admin tables; Wali link flow works. Found and FIXED one bug: linked child did not appear in Wali dashboard until page reload. Regression UI (wali nilai/absensi/tabungan, rapor PDF download, admin tabs, kalender, berita) OK with no API errors. Remaining: Landing page still publishes admin123/lembaga123/wali123 demo credentials.",
+  "backend_issues": {
+    "critical": [],
+    "minor": [
+      {"endpoint": "POST /api/auth/forgot-password, /api/auth/resend-otp", "issue": "No rate limit per email/IP. Each call issues a fresh OTP with a fresh 5-attempt budget, so an attacker can loop forgot-password + 5 guesses (~200k cycles for 1e6 space) to take over an account. Add per-email cooldown (e.g. 60s) and max N OTP requests/hour."},
+      {"endpoint": "POST /api/auth/login", "issue": "No brute-force lockout: 8 consecutive wrong passwords all 401, correct password then succeeds. Add per-account/IP lockout after 5 failures."},
+      {"endpoint": "POST /api/auth/register", "issue": "No password strength validation (password 'abc' accepted) while reset-password requires >=8. Enforce >=8 on register (and create_lembaga)."},
+      {"endpoint": "POST /api/auth/resend-otp", "issue": "Returns 404 'Pengguna tidak ditemukan' for unknown email -> user enumeration (forgot-password correctly avoids this). Also resend works for already-verified users (harmless but unnecessary)."},
+      {"endpoint": "_check_otp", "issue": "Attempts counter is read-then-update (non-atomic). Concurrent probe of 30 parallel guesses did lock out correctly in practice, but use find_one_and_update with $inc for guaranteed atomicity."}
+    ]
+  },
+  "frontend_issues": {
+    "ui_bugs": [
+      {"component": "WaliDashboard link form", "issue": "FIXED by testing agent: after successful POST /wali/link-santri, linkedFresh state was never refreshed (initialized once, effect keyed only on user.id) so 'Anak Terikat (0)' stayed until reload. Added api.get('/santri') -> setLinkedFresh after refresh(). Verified: second child tab appears immediately.", "selector": "[data-testid=wali-link-submit]", "priority": "HIGH (fixed)"}
+    ],
+    "integration_issues": [],
+    "design_issues": [
+      {"screen": "Landing page (/)", "issues": ["'Akses Demo' card still shows admin@pesantren.id/admin123, lembaga@pesantren.id/lembaga123, wali@pesantren.id/wali123 (Landing.jsx lines 59-65). These logins now fail and publishing them contradicts Fix1 - remove the DemoRow block."]},
+      {"screen": "KodeTautan dialog", "issues": ["Copy button shows 'Gagal menyalin, salin manual' in headless browser (clipboard permission) - expected fallback, value is select-all so OK."]}
+    ]
+  },
+  "test_report_links": ["/app/backend/tests/test_iter6_security.py", "/app/backend/tests/backend_test.py", "/app/backend/tests/test_iter5_prestasi_tabungan_absensi.py", "/app/test_reports/pytest/pytest_iter6_all.xml", "/app/test_reports/pytest/pytest_iter6_security.xml"],
+  "action_items": [
+    "Remove the published default credentials 'Akses Demo' block from /app/frontend/src/pages/Landing.jsx",
+    "Update /app/memory/test_credentials.md: it still lists admin123/lembaga123/wali123, kode_unik linking and 'demo_otp returned in response' - replace with QA accounts and kode_tautan/Mongo-OTP notes",
+    "Add rate limiting/cooldown to forgot-password and resend-otp (prevents OTP brute force by re-issuing)",
+    "Add login brute-force lockout (5 failures)",
+    "Enforce minimum password length on /auth/register (and lembaga creation)",
+    "Make resend-otp not reveal whether an email exists"
+  ],
+  "critical_code_review_comments": [
+    "server.py ~1480 lines - split auth/link-code/seed into separate modules",
+    "Auth token stored in localStorage + Bearer header (no httpOnly cookie) - XSS can steal tokens; berita renders admin HTML, so ensure it is sanitized",
+    "OTP-issuing code duplicated in register/resend/login - extract helper",
+    "_ensure_seed_account correctly rotates weak passwords and never overwrites a strong existing password (verified via code + 401 on defaults)",
+    "kode_unik is still displayed as a badge in Wali dashboard - harmless now, but no longer meaningful"
+  ],
+  "updated_files": ["/app/frontend/src/pages/dashboard/WaliDashboard.jsx", "/app/backend/tests/test_iter6_security.py", "/app/backend/tests/backend_test.py", "/app/backend/tests/test_iter5_prestasi_tabungan_absensi.py"],
+  "success_rate": {"backend": "100% (109 passed, 1 skipped)", "frontend": "100% of requested flows after 1 fix (wali child list refresh)"},
+  "test_credentials": "qa.admin@pesantren.id/QaAdmin#Preview2026, qa.lembaga@pesantren.id/QaLembaga#Preview2026, qa.wali@pesantren.id/QaWali#Preview2026, qa.wali2@pesantren.id/QaWali2#Preview2026. /app/memory/test_credentials.md is OUTDATED.",
+  "seed_data_creation": "None left. Tests register test_iter6_* walis (deleted by email at module teardown), insert a TEST_foreign santri for 403 check (deleted by id), link_codes cleaned. UI test walis deleted. Deleted the TEST_Isolated santri (nis 9999755e) my run created; legacy test now deletes its own TEST_Isolated santri. 7 older TEST_Isolated santri from previous iterations remain (not created by me). QA accounts untouched (passwords and links unchanged).",
+  "retest_needed": false,
+  "should_main_agent_self_test": true,
+  "context_for_next_testing_agent": "Run: REACT_APP_BACKEND_URL=<url> python -m pytest /app/backend/tests -p no:xdist. OTPs are read from Mongo collections otps / password_reset_otps (pymongo, localhost). Never reset QA accounts; use fresh test_ walis. Link codes are stored as sha256 in link_codes (one per santri).",
+  "rca of the issue": "WaliDashboard: const [linkedFresh] = useState(user.linked_santri) captures the initial value; useEffect depends only on user.id, so refresh() updating user.linked_santri never propagated to the rendered list. Fixed by refetching /santri after linking."
+}

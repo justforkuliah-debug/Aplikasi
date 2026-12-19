@@ -56,14 +56,19 @@ export default function Landing() {
                 <div className="flex items-center gap-3 mb-4">
                   <div className="w-10 h-10 rounded-xl bg-emerald-100 grid place-items-center"><Sparkles className="w-5 h-5 text-emerald-700"/></div>
                   <div>
-                    <div className="font-display font-semibold text-slate-900">Akses Demo</div>
-                    <div className="text-xs text-slate-500">Coba sekarang dengan akun bawaan</div>
+                    <div className="font-display font-semibold text-slate-900">Portal Wali Santri</div>
+                    <div className="text-xs text-slate-500">Pantau nilai, absensi, prestasi & tabungan anak</div>
                   </div>
                 </div>
-                <DemoRow role="Admin" email="admin@pesantren.id" password="admin123" />
-                <DemoRow role="Lembaga" email="lembaga@pesantren.id" password="lembaga123" />
-                <DemoRow role="Wali Santri" email="wali@pesantren.id" password="wali123" />
-                <p className="text-xs text-slate-500 mt-3">* Akun Wali sudah terikat dengan 2 anak (kode unik SANTRI001 & SANTRI002) berikut nilai contoh.</p>
+                <ol className="space-y-2 text-sm text-slate-600 list-decimal pl-5">
+                  <li>Daftar akun wali dan verifikasi lewat WhatsApp.</li>
+                  <li>Minta <b>Kode Tautan</b> sekali pakai dari pihak pesantren.</li>
+                  <li>Masukkan kode di dashboard untuk menautkan anak Anda.</li>
+                </ol>
+                <div className="mt-5 flex gap-2 flex-wrap">
+                  <Link to="/register"><Button data-testid="landing-register-btn" className="bg-emerald-700 hover:bg-emerald-800 rounded-full">Daftar Wali</Button></Link>
+                  <Link to="/login"><Button data-testid="landing-login-btn" variant="outline" className="rounded-full">Masuk</Button></Link>
+                </div>
               </CardContent>
             </Card>
           </div>
@@ -153,18 +158,6 @@ function Stat({ k, v }) {
     <div>
       <div className="font-display text-2xl font-bold text-emerald-800">{k}</div>
       <div className="text-xs text-slate-500 mt-1">{v}</div>
-    </div>
-  );
-}
-
-function DemoRow({ role, email, password }) {
-  return (
-    <div className="flex items-center justify-between gap-3 py-2 border-b border-slate-100 last:border-0">
-      <div>
-        <div className="text-xs uppercase tracking-wide text-emerald-700 font-semibold">{role}</div>
-        <div className="text-sm text-slate-700 font-mono">{email}</div>
-      </div>
-      <code className="text-xs bg-slate-100 px-2 py-1 rounded text-slate-700">{password}</code>
     </div>
   );
 }

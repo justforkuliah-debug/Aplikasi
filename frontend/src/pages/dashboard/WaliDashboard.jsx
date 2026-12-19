@@ -38,6 +38,8 @@ export default function WaliDashboard() {
       toast.success(data.message);
       setKode("");
       await refresh();
+      const fresh = await api.get("/santri");
+      setLinkedFresh(fresh.data);
     } catch (err) { toast.error(formatErr(err)); }
     finally { setLoading(false); }
   };

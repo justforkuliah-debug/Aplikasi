@@ -60,6 +60,15 @@ Website Sekolah/Pesantren dinamis. Frontend React (Bahasa Indonesia, nuansa Isla
 - ✅ 81 backend tests pass (1 skip), semua flow frontend lulus (iteration_5)
 - Belum dikerjakan (temuan minor): loading state kartu Wali, tarik saldo non-atomik, sertifikat tak terhapus dari storage saat prestasi dihapus, try/catch hapus prestasi, format angka id-ID di pesan error saldo
 
+### Iterasi 6 — Security Fix (19 Dec 2026)
+- ✅ Akun bawaan (admin123/lembaga123/wali123) otomatis dikunci; seed hanya membuat/rotasi akun bila ADMIN_PASSWORD/LEMBAGA_PASSWORD/WALI_PASSWORD kuat (>=12 karakter) — `_ensure_seed_account`
+- ✅ OTP tidak pernah dikembalikan di response (demo_otp dihapus di backend & UI); maks 5 percobaan salah per OTP; jeda 60 dtk & maks 5 permintaan OTP/jam per email (`otp_requests`, TTL 1 jam); reset password min 8 karakter
+- ✅ JWT_SECRET bawaan ditolak → secret acak tersimpan di `app_config` (token lama tidak berlaku)
+- ✅ Tautan wali-anak: kode tautan sekali pakai 12 karakter (XXXX-XXXX-XXXX, 30 hari, disimpan sebagai hash di `link_codes`), dibuat admin/lembaga via tombol "Kode Tautan"; `kode_unik` tidak lagi bisa dipakai
+- ✅ Kartu "Akses Demo" berisi kata sandi dihapus dari Landing
+- ✅ 109 tes backend lulus (iteration_6)
+- Belum: lockout login setelah gagal berulang, min. panjang password saat daftar, resend-otp membocorkan email terdaftar, counter percobaan OTP non-atomik, sanitasi HTML berita, token di localStorage, CORS '*', TTL media panjang
+
 ## Backlog (P1/P2)
 - P1: Isi env `TWILIO_ACCOUNT_SID`, `TWILIO_AUTH_TOKEN`, `TWILIO_WHATSAPP_NUMBER` untuk aktifkan pengiriman WA nyata (kode sudah siap, hanya perlu credential).
 - P1: Password reset flow, rate limiting login/register.

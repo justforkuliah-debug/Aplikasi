@@ -141,6 +141,22 @@ def new_otp() -> str:
     return f"{secrets.randbelow(1000000):06d}"
 
 OTP_MAX_ATTEMPTS = 5
+OTP_COOLDOWN_SEC = 60
+OTP_MAX_PER_HOUR = 5
+
+async def _otp_request_allowed(email: str, kind: str) -> bool:
+    now = now_utc()
+    q = {"email": email, "kind": kind}
+    if await db.otp_requests.count_documents({**q, "created_at": {"$gt": now - timedelta(seconds=OTP_COOLDOWN_SEC)}}):
+        return False
+    if await db.otp_requests.count_documents({**q, "created_at": {"$gt": now - timedelta(hours=1)}}) >= OTP_MAX_PER_HOUR:
+        return False
+    await db.otp_requests.insert_one({**q, "created_at": now})
+    return True
+
+async def _require_otp_request(email: str, kind: str):
+    if not await _otp_request_allowed(email, kind):
+        raise HTTPException(429, "Terlalu sering meminta kode OTP. Tunggu 1 menit lalu coba lagi (maks. 5 kali per jam).")
 ACCESS_TTL_MIN = 60 * 24  # 1 day token for simplicity in MVP
 
 Role = Literal["admin", "lembaga", "wali"]
@@ -381,6 +397,7 @@ async def resend_otp(body: dict):
     user = await db.users.find_one({"email": email})
     if not user:
         raise HTTPException(404, "Pengguna tidak ditemukan")
+    await _require_otp_request(email, "verify")
     otp = new_otp()
     await db.otps.delete_many({"email": email})
     await db.otps.insert_one({
@@ -400,7 +417,9 @@ async def login(body: LoginIn):
     if not user or not verify_password(body.password, user["password_hash"]):
         raise HTTPException(401, "Email atau kata sandi salah")
     if user["role"] == "wali" and not user.get("verified", False):
-        # send OTP and force verification
+        if not await _otp_request_allowed(email, "verify"):
+            return {"requires_otp": True, "email": email, "otp_terkirim_via_wa": False,
+                    "message": "Gunakan kode OTP terakhir yang dikirim, atau tunggu 1 menit untuk meminta kode baru."}
         otp = new_otp()
         await db.otps.delete_many({"email": email})
         await db.otps.insert_one({
@@ -869,6 +888,7 @@ async def link_santri(body: LinkSantriIn, user: dict = Depends(require_roles("wa
 @api.post("/auth/forgot-password")
 async def forgot_password(body: ForgotPasswordIn):
     email = body.email.lower().strip()
+    await _require_otp_request(email, "reset")
     user = await db.users.find_one({"email": email})
     # Do not leak whether the email is registered
     if not user:
@@ -1328,9 +1348,13 @@ async def _ensure_seed_account(email: str, env_key: str, weak_default: str, fiel
                                    "verified": True, "created_at": now_utc().isoformat(), **fields})
         return True
     weak_candidates = {weak_default} | ({pw} if pw and not strong else set())
-    if any(verify_password(w, existing.get("password_hash", "")) for w in weak_candidates):
+    if existing.get("seed_locked") and strong:
+        await db.users.update_one({"email": email}, {"$set": {"password_hash": hash_password(pw)}, "$unset": {"seed_locked": ""}})
+        logger.info(f"Akun {email} dibuka dengan kata sandi kuat dari {env_key}")
+    elif any(verify_password(w, existing.get("password_hash", "")) for w in weak_candidates):
         new_hash = hash_password(pw if strong else secrets.token_urlsafe(32))
-        await db.users.update_one({"email": email}, {"$set": {"password_hash": new_hash}})
+        update = {"$set": {"password_hash": new_hash}} if strong else {"$set": {"password_hash": new_hash, "seed_locked": True}}
+        await db.users.update_one({"email": email}, update)
         logger.warning(f"Kata sandi bawaan akun {email} diganti" + ("" if strong else " (akun dikunci sampai kata sandi kuat diisi)"))
     return False
 
@@ -1342,6 +1366,7 @@ async def seed():
     await db.lembaga.create_index("kode", unique=True)
     await db.link_codes.create_index("code_hash")
     await db.link_codes.create_index("santri_id", unique=True)
+    await db.otp_requests.create_index("created_at", expireAfterSeconds=3600)
 
     # Admin
     admin_email = os.environ["ADMIN_EMAIL"].lower()

@@ -25,17 +25,17 @@ def login(e, p):
 
 @pytest.fixture(scope="module")
 def adm():
-    return login("admin@pesantren.id", "admin123")
+    return login("qa.admin@pesantren.id", "QaAdmin#Preview2026")
 
 
 @pytest.fixture(scope="module")
 def lem():
-    return login("lembaga@pesantren.id", "lembaga123")
+    return login("qa.lembaga@pesantren.id", "QaLembaga#Preview2026")
 
 
 @pytest.fixture(scope="module")
 def wali():
-    return login("wali@pesantren.id", "wali123")
+    return login("qa.wali@pesantren.id", "QaWali#Preview2026")
 
 
 @pytest.fixture(scope="module")

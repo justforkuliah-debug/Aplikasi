@@ -5,12 +5,22 @@ import uuid
 import pytest
 import requests
 
-BASE_URL = os.environ.get('REACT_APP_BACKEND_URL', 'https://pesantren-portal-6.preview.emergentagent.com').rstrip('/')
+BASE_URL = os.environ.get('REACT_APP_BACKEND_URL').rstrip('/')
 API = f"{BASE_URL}/api"
 
-ADMIN = ("admin@pesantren.id", "admin123")
-LEMBAGA = ("lembaga@pesantren.id", "lembaga123")
-WALI = ("wali@pesantren.id", "wali123")
+# QA preview accounts (old defaults admin123/... are locked by design since iteration 6)
+ADMIN = ("qa.admin@pesantren.id", "QaAdmin#Preview2026")
+LEMBAGA = ("qa.lembaga@pesantren.id", "QaLembaga#Preview2026")
+WALI = ("qa.wali@pesantren.id", "QaWali#Preview2026")
+
+from pymongo import MongoClient
+_mdb = MongoClient(os.environ.get("MONGO_URL", "mongodb://localhost:27017"))[os.environ.get("DB_NAME", "pesantren_db")]
+
+
+def mongo_otp(email, coll="otps"):
+    """OTPs are no longer returned by the API; read from Mongo."""
+    rec = _mdb[coll].find_one({"email": email.lower()})
+    return rec["otp"] if rec else None
 
 
 def login(email, password):
@@ -61,8 +71,8 @@ def test_register_wali_and_verify_otp():
     }, timeout=30)
     assert r.status_code == 200, r.text
     data = r.json()
-    assert "demo_otp" in data
-    otp = data["demo_otp"]
+    assert "demo_otp" not in data
+    otp = mongo_otp(email)
 
     # wrong OTP -> 400
     r_bad = requests.post(f"{API}/auth/verify-otp", json={"email": email, "otp": "000000" if otp != "000000" else "111111"}, timeout=30)
@@ -218,6 +228,7 @@ def test_wali_forbidden_other_santri(wali_token, admin_token):
     all_s = requests.get(f"{API}/santri", headers={"Authorization": f"Bearer {admin_token}"}, timeout=30).json()
     new_s = next(s for s in all_s if s["nis"] == nis)
     r = requests.get(f"{API}/nilai/santri/{new_s['id']}", headers={"Authorization": f"Bearer {wali_token}"}, timeout=30)
+    _mdb.santri.delete_one({"id": new_s["id"]})  # cleanup created TEST_ santri by id
     assert r.status_code == 403
 
 
@@ -225,7 +236,7 @@ def test_wali_forbidden_other_santri(wali_token, admin_token):
 def test_wali_link_invalid_code(wali_token):
     r = requests.post(f"{API}/wali/link-santri",
         headers={"Authorization": f"Bearer {wali_token}"},
-        json={"kode_unik": "INVALID_XYZ_999"}, timeout=30)
+        json={"kode_tautan": "ZZZZ-ZZZZ-ZZZZ"}, timeout=30)
     assert r.status_code == 404
 
 
@@ -258,24 +269,24 @@ def test_register_returns_wa_fallback_fields():
     assert r.status_code == 200, r.text
     data = r.json()
     assert data.get("otp_terkirim_via_wa") is False
-    assert "demo_otp" in data and len(data["demo_otp"]) == 6
+    assert "demo_otp" not in data
 
 
-def test_login_unverified_wali_returns_demo_otp():
+def test_login_unverified_wali_no_demo_otp():
     email = f"TEST_unv_{uuid.uuid4().hex[:8]}@example.com"
     reg = requests.post(f"{API}/auth/register", json={
         "nama": "Unv", "email": email, "no_hp": "0812", "password": "pass1234"
     }, timeout=30).json()
-    assert "demo_otp" in reg
+    assert "demo_otp" not in reg
     r = requests.post(f"{API}/auth/login", json={"email": email, "password": "pass1234"}, timeout=30)
     assert r.status_code == 200
     data = r.json()
     assert data.get("requires_otp") is True
     assert data.get("otp_terkirim_via_wa") is False
-    assert "demo_otp" in data
+    assert "demo_otp" not in data
 
 
-def test_resend_otp_returns_demo_otp():
+def test_resend_otp_no_demo_otp():
     email = f"TEST_rs_{uuid.uuid4().hex[:8]}@example.com"
     requests.post(f"{API}/auth/register", json={
         "nama": "RS", "email": email, "no_hp": "0812", "password": "pass1234"
@@ -284,7 +295,7 @@ def test_resend_otp_returns_demo_otp():
     assert r.status_code == 200
     data = r.json()
     assert data.get("otp_terkirim_via_wa") is False
-    assert "demo_otp" in data
+    assert "demo_otp" not in data
 
 
 def test_rapor_pdf_download_wali(wali_token):
@@ -371,14 +382,13 @@ PNG_1X1 = base64.b64decode(
 
 
 # ---------- Password Reset ----------
-def test_forgot_password_admin_returns_demo_otp():
+def test_forgot_password_admin_no_demo_otp():
     r = requests.post(f"{API}/auth/forgot-password", json={"email": ADMIN[0]}, timeout=30)
     assert r.status_code == 200, r.text
     data = r.json()
     assert "message" in data
     assert data.get("otp_terkirim_via_wa") is False
-    assert "demo_otp" in data
-    assert len(data["demo_otp"]) == 6
+    assert "demo_otp" not in data
 
 
 def test_forgot_password_unknown_email_no_leak():
@@ -400,27 +410,17 @@ def test_reset_password_wrong_otp():
 
 
 def test_reset_password_success_and_revert():
-    # Step 1: get OTP
-    r = requests.post(f"{API}/auth/forgot-password", json={"email": ADMIN[0]}, timeout=30).json()
-    otp = r["demo_otp"]
-    # Step 2: reset to new password
-    r2 = requests.post(f"{API}/auth/reset-password", json={
-        "email": ADMIN[0], "otp": otp, "password_baru": "newadmin456"
-    }, timeout=30)
+    # uses a fresh TEST_ wali (never reset QA accounts)
+    email = f"test_reset_{uuid.uuid4().hex[:8]}@example.com"
+    requests.post(f"{API}/auth/register", json={"nama": "TEST_reset", "email": email, "no_hp": "0812", "password": "pass1234"}, timeout=30)
+    _mdb.users.update_one({"email": email}, {"$set": {"verified": True}})
+    requests.post(f"{API}/auth/forgot-password", json={"email": email}, timeout=30)
+    otp = mongo_otp(email, "password_reset_otps")
+    r2 = requests.post(f"{API}/auth/reset-password", json={"email": email, "otp": otp, "password_baru": "newpass456"}, timeout=30)
     assert r2.status_code == 200, r2.text
-    # Step 3: login with new
-    r3 = requests.post(f"{API}/auth/login", json={"email": ADMIN[0], "password": "newadmin456"}, timeout=30)
+    r3 = requests.post(f"{API}/auth/login", json={"email": email, "password": "newpass456"}, timeout=30)
     assert r3.status_code == 200
-    # Step 4: revert to original via reset
-    r4 = requests.post(f"{API}/auth/forgot-password", json={"email": ADMIN[0]}, timeout=30).json()
-    otp2 = r4["demo_otp"]
-    r5 = requests.post(f"{API}/auth/reset-password", json={
-        "email": ADMIN[0], "otp": otp2, "password_baru": ADMIN[1]
-    }, timeout=30)
-    assert r5.status_code == 200
-    # Step 5: verify original login works
-    r6 = requests.post(f"{API}/auth/login", json={"email": ADMIN[0], "password": ADMIN[1]}, timeout=30)
-    assert r6.status_code == 200
+    _mdb.users.delete_one({"email": email})
 
 
 # ---------- Santri Foto Upload ----------
