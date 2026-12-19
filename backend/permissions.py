@@ -34,8 +34,6 @@ PERMISSIONS = {
     "tabsis":      {"yayasan": "F", "wali_santri": "R*"},
     # Pembangunan, program masa depan, administrasi pondok
     "pembangunan": {"yayasan": "F"},
-    # Pesan "Tanya Kabar Santri" (wali hanya boleh mengirim pesan untuk anaknya sendiri)
-    "tanya_kabar": {"pengasuhan": "F", "wali_santri": "R*"},
     # Akun wali santri (dibuat oleh KMI atau super_admin)
     "akun_wali":   {"kmi": "F"},
     # Akun staf & hak akses, konten publik, audit log

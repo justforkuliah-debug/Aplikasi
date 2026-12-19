@@ -3,15 +3,12 @@ import { useAuth } from "@/context/AuthContext";
 import { api, formatErr, downloadFile } from "@/lib/api";
 import { rupiah } from "@/pages/dashboard/TabunganTab";
 import { label, PredikatBadge } from "@/pages/dashboard/EvaluasiPage";
-import { Thread } from "@/pages/dashboard/TanyaKabarPage";
 import { Card, CardContent } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
-import { Textarea } from "@/components/ui/textarea";
 import { Badge } from "@/components/ui/badge";
 import { Avatar, AvatarImage, AvatarFallback } from "@/components/ui/avatar";
-import { Dialog, DialogContent, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { toast } from "sonner";
-import { GraduationCap, HeartHandshake, ShieldAlert, Trophy, Languages, Wallet, MessageCircle, FileDown, Send } from "lucide-react";
+import { GraduationCap, HeartHandshake, ShieldAlert, Trophy, Languages, Wallet, FileDown } from "lucide-react";
 
 const tgl = (t) => (t ? new Date(t).toLocaleDateString("id-ID", { dateStyle: "medium" }) : "-");
 
@@ -33,30 +30,6 @@ const Absen = ({ s }) => (
     {["hadir", "izin", "sakit", "alpa"].map((k) => <div key={k} className="rounded-lg bg-slate-50 py-2"><div className="font-bold text-slate-900 text-base">{s?.[k] ?? 0}</div><span className="capitalize text-slate-500">{k}</span></div>)}
   </div>
 );
-
-function TanyaKabar({ santri }) {
-  const [open, setOpen] = useState(false);
-  const [pesan, setPesan] = useState("");
-  const [items, setItems] = useState([]);
-  const load = () => api.get("/tanya-kabar").then((r) => setItems(r.data.filter((t) => t.santri_id === santri.id)));
-  useEffect(() => { load(); }, [santri.id]); // eslint-disable-line react-hooks/exhaustive-deps
-  const kirim = async () => {
-    try { await api.post("/tanya-kabar", { santri_id: santri.id, pesan }); toast.success("Pesan terkirim ke Pengasuhan"); setPesan(""); setOpen(false); load(); }
-    catch (e) { toast.error(formatErr(e)); }
-  };
-  return (
-    <Section icon={MessageCircle} title="Tanya Kabar Santri" testid="wali-tanya-kabar"
-      action={<Button size="sm" data-testid="tanya-kabar-btn" className="bg-emerald-700 hover:bg-emerald-800" onClick={() => setOpen(true)}>Tanya Kabar</Button>}>
-      {items.length === 0 ? <Empty>Kirim pesan ke Pengasuhan untuk menanyakan kabar ananda.</Empty> : <div className="space-y-4">{items.slice(0, 3).map((t) => <Thread key={t.id} t={t}/>)}</div>}
-      <Dialog open={open} onOpenChange={setOpen}>
-        <DialogContent><DialogHeader><DialogTitle>Tanya Kabar {santri.nama}</DialogTitle></DialogHeader>
-          <Textarea data-testid="tanya-kabar-input" rows={4} maxLength={1000} placeholder="Assalamu'alaikum, bagaimana kabar ananda minggu ini? Mohon kirimkan foto bila berkenan." value={pesan} onChange={(e) => setPesan(e.target.value)}/>
-          <Button data-testid="tanya-kabar-send" disabled={pesan.trim().length < 3} onClick={kirim} className="bg-emerald-700 hover:bg-emerald-800"><Send className="w-4 h-4 mr-1"/> Kirim ke Pengasuhan</Button>
-        </DialogContent>
-      </Dialog>
-    </Section>
-  );
-}
 
 function AnakView({ d }) {
   const s = d.santri;
@@ -125,7 +98,6 @@ function AnakView({ d }) {
         {d.tabsis.transaksi.length === 0 && <Empty>Belum ada transaksi.</Empty>}
       </Section>
 
-      <TanyaKabar santri={s}/>
     </div>
   );
 }

@@ -10,7 +10,6 @@ import SantriPage from "@/pages/dashboard/SantriPage";
 import AkademikPage from "@/pages/dashboard/AkademikPage";
 import { PelanggaranPage, BahasaPage, PembangunanPage } from "@/pages/dashboard/RecordsPage";
 import EvaluasiPage from "@/pages/dashboard/EvaluasiPage";
-import TanyaKabarPage from "@/pages/dashboard/TanyaKabarPage";
 import AkunPage from "@/pages/dashboard/AkunPage";
 import AuditPage from "@/pages/dashboard/AuditPage";
 import KontenPage from "@/pages/dashboard/KontenPage";
@@ -20,7 +19,7 @@ import WaliDashboard from "@/pages/dashboard/WaliDashboard";
 
 const PAGES = {
   "": RingkasanPage, santri: SantriPage, akademik: AkademikPage, pelanggaran: PelanggaranPage, prestasi: PrestasiTab,
-  evaluasi: EvaluasiPage, "tanya-kabar": TanyaKabarPage, bahasa: BahasaPage, tabsis: TabunganTab,
+  evaluasi: EvaluasiPage, bahasa: BahasaPage, tabsis: TabunganTab,
   pembangunan: PembangunanPage, akun: AkunPage, konten: KontenPage, audit: AuditPage,
 };
 

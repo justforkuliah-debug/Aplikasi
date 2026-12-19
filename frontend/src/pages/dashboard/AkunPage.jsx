@@ -10,7 +10,7 @@ import { Label } from "@/components/ui/label";
 import { Badge } from "@/components/ui/badge";
 import { Dialog, DialogContent, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { toast } from "sonner";
-import { UserPlus, KeyRound, Link2, Power } from "lucide-react";
+import { UserPlus, KeyRound, Link2, Power, Trash2 } from "lucide-react";
 
 const STAFF = [["kmi", "KMI"], ["pengasuhan", "Pengasuhan Santri"], ["yayasan", "Yayasan & Administrasi"], ["bahasa", "Bahasa"], ["super_admin", "Super Admin"]];
 
@@ -89,6 +89,10 @@ export default function AkunPage() {
   const toggle = async (u) => {
     try { await api.put(`/users/${u.id}/aktif`, { aktif: u.aktif === false }); load(); } catch (e) { toast.error(formatErr(e)); }
   };
+  const hapus = async (u) => {
+    if (!window.confirm(`Hapus akun ${u.nama}? Tindakan ini tidak bisa dibatalkan.`)) return;
+    try { await api.delete(`/users/${u.id}`); toast.success("Akun dihapus"); load(); } catch (e) { toast.error(formatErr(e)); }
+  };
   const changeRole = async (u, role) => {
     try { await api.put(`/users/${u.id}/role`, { role }); toast.success("Role diperbarui"); load(); } catch (e) { toast.error(formatErr(e)); }
   };
@@ -114,6 +118,7 @@ export default function AkunPage() {
                 {u.role === "wali_santri" && <Button size="icon" variant="ghost" title="Relasi santri" data-testid={`akun-link-${u.id}`} onClick={() => setAction({ target: u, kind: "link" })}><Link2 className="w-4 h-4"/></Button>}
                 <Button size="icon" variant="ghost" title="Reset kata sandi" data-testid={`akun-reset-${u.id}`} onClick={() => setAction({ target: u, kind: "pw" })}><KeyRound className="w-4 h-4"/></Button>
                 {u.id !== user.id && <Button size="icon" variant="ghost" title="Aktif/nonaktif" data-testid={`akun-toggle-${u.id}`} onClick={() => toggle(u)}><Power className="w-4 h-4"/></Button>}
+                {isSuper && u.id !== user.id && <Button size="icon" variant="ghost" className="text-red-600" title="Hapus akun" data-testid={`akun-delete-${u.id}`} onClick={() => hapus(u)}><Trash2 className="w-4 h-4"/></Button>}
               </td>
             </tr>))}
           </tbody>

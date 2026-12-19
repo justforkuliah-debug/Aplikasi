@@ -6,7 +6,7 @@ import { PageHeader } from "@/components/PageHeader";
 import { rupiah } from "@/pages/dashboard/TabunganTab";
 import { Card, CardContent } from "@/components/ui/card";
 import { Progress } from "@/components/ui/progress";
-import { Users, GraduationCap, ShieldAlert, Trophy, HeartHandshake, MessageCircle, Wallet, Languages } from "lucide-react";
+import { Users, GraduationCap, ShieldAlert, Trophy, HeartHandshake, Wallet, Languages } from "lucide-react";
 
 const Stat = ({ label, value, icon: Icon, to, testid }) => {
   const body = (
@@ -42,7 +42,6 @@ export default function RingkasanPage() {
         {"total_pelanggaran" in d && <Stat label="Catatan pelanggaran" value={d.total_pelanggaran} icon={ShieldAlert} to="/dashboard/pelanggaran" testid="stat-pelanggaran"/>}
         {"total_prestasi" in d && <Stat label="Prestasi ekstrakurikuler" value={d.total_prestasi} icon={Trophy} to="/dashboard/prestasi" testid="stat-prestasi"/>}
         {"evaluasi_terisi" in d && <Stat label="Evaluasi sikap terisi" value={d.evaluasi_terisi} icon={HeartHandshake} to="/dashboard/evaluasi" testid="stat-evaluasi"/>}
-        {"tanya_kabar_baru" in d && <Stat label="Tanya Kabar belum dibalas" value={d.tanya_kabar_baru} icon={MessageCircle} to="/dashboard/tanya-kabar" testid="stat-tanya"/>}
         {"total_saldo_tabsis" in d && <Stat label="Total saldo Tabsis" value={rupiah(d.total_saldo_tabsis)} icon={Wallet} to="/dashboard/tabsis" testid="stat-saldo"/>}
         {d.pelanggaran_per_bahasa && <Stat label="Pelanggaran bahasa (Arab / Inggris)" value={`${d.pelanggaran_per_bahasa.arab || 0} / ${d.pelanggaran_per_bahasa.inggris || 0}`} icon={Languages} to="/dashboard/bahasa" testid="stat-bahasa"/>}
       </div>

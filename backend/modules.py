@@ -12,7 +12,7 @@ from reportlab.lib.styles import getSampleStyleSheet
 from reportlab.lib.units import cm
 from reportlab.platypus import SimpleDocTemplate, Paragraph, Spacer, Table, TableStyle, Image as RLImage
 
-from permissions import level, can_read, STAFF_ROLES, ROLE_LABELS
+from permissions import can_read, STAFF_ROLES, ROLE_LABELS
 from server import (api, db, get_current_user, require_perm, check_perm, assert_santri_access, linked_santri_ids,
                     audit, notify_walis, now_utc, hash_password, _norm_hp, _saldo_santri, ROOT_DIR, FORBIDDEN_MSG)
 
@@ -280,53 +280,6 @@ async def tabsis_pdf(santri_id: str, user: dict = Depends(require_perm("tabsis")
     return _pdf_response(_pdf(f"Riwayat Tabsis · Saldo Rp {saldo:,.0f}".replace(",", "."), santri, [("Transaksi", rows)]), f"tabsis_{santri['nis']}")
 
 
-# ---------- Tanya Kabar Santri ----------
-class TanyaIn(BaseModel):
-    santri_id: str
-    pesan: str
-
-
-class BalasIn(BaseModel):
-    teks: str
-
-
-@api.post("/tanya-kabar")
-async def kirim_tanya(body: TanyaIn, user: dict = Depends(require_perm("tanya_kabar"))):
-    if user["role"] != "wali_santri":
-        raise HTTPException(403, FORBIDDEN_MSG)
-    santri = await assert_santri_access(user, body.santri_id)
-    pesan = body.pesan.strip()
-    if not 3 <= len(pesan) <= 1000:
-        raise HTTPException(400, "Pesan 3–1000 karakter")
-    doc = {"id": str(uuid.uuid4()), "santri_id": santri["id"], "santri_nama": santri["nama"], "wali_id": user["id"],
-           "wali_nama": user.get("nama", ""), "pesan": pesan, "balasan": [], "status": "baru", "created_at": now_utc().isoformat()}
-    await db.tanya_kabar.insert_one(doc)
-    doc.pop("_id", None)
-    return doc
-
-
-@api.get("/tanya-kabar")
-async def list_tanya(user: dict = Depends(require_perm("tanya_kabar"))):
-    q = {"wali_id": user["id"]} if user["role"] == "wali_santri" else {}
-    return await db.tanya_kabar.find(q, {"_id": 0}).sort("created_at", -1).to_list(500)
-
-
-@api.post("/tanya-kabar/{tanya_id}/balas")
-async def balas_tanya(tanya_id: str, body: BalasIn, user: dict = Depends(require_perm("tanya_kabar", write=True))):
-    teks = body.teks.strip()
-    if not 1 <= len(teks) <= 2000:
-        raise HTTPException(400, "Balasan 1–2000 karakter")
-    t = await db.tanya_kabar.find_one({"id": tanya_id})
-    if not t:
-        raise HTTPException(404, "Pesan tidak ditemukan")
-    bal = {"oleh": user.get("nama", ""), "teks": teks, "at": now_utc().isoformat()}
-    await db.tanya_kabar.update_one({"id": tanya_id}, {"$push": {"balasan": bal}, "$set": {"status": "dibalas"}})
-    await db.notifikasi.insert_one({"id": str(uuid.uuid4()), "user_id": t["wali_id"], "santri_id": t["santri_id"], "jenis": "tanya_kabar",
-                                    "judul": "Balasan Tanya Kabar", "pesan": f"Pengasuhan membalas pesan Anda tentang {t['santri_nama']}.",
-                                    "dibaca": False, "created_at": now_utc().isoformat()})
-    return await db.tanya_kabar.find_one({"id": tanya_id}, {"_id": 0})
-
-
 # ---------- Notifikasi (dalam aplikasi) ----------
 @api.get("/notifikasi")
 async def list_notifikasi(user: dict = Depends(get_current_user)):
@@ -488,6 +441,20 @@ async def set_role(target_id: str, body: RoleIn, user: dict = Depends(require_pe
     return {"message": "Role diperbarui"}
 
 
+@api.delete("/users/{target_id}")
+async def delete_user(target_id: str, user: dict = Depends(require_perm("pengguna", write=True))):
+    """Super admin only. Removes the account and its santri links; the audit log keeps the record."""
+    if target_id == user["id"]:
+        raise HTTPException(400, "Tidak bisa menghapus akun sendiri")
+    t = await _target_user(user, target_id)
+    if t["role"] == "super_admin" and await db.users.count_documents({"role": "super_admin", "aktif": {"$ne": False}}) <= 1:
+        raise HTTPException(400, "Tidak bisa menghapus super admin terakhir")
+    await db.wali_santri_link.delete_many({"user_id": target_id})
+    await db.users.delete_one({"id": target_id})
+    await audit(user, "delete", "pengguna", target_id, f"{t.get('nama', '')} ({t['role']}) · {t.get('email') or t.get('no_hp', '')}")
+    return {"message": "Akun dihapus"}
+
+
 @api.get("/audit")
 async def list_audit(module: Optional[str] = None, user: dict = Depends(require_perm("audit"))):
     q = {"module": module} if module else {}
@@ -517,8 +484,6 @@ async def ringkasan(user: dict = Depends(require_perm("santri", staff_only=True)
         out["total_prestasi"] = await db.prestasi.count_documents({})
     if can_read(role, "evaluasi"):
         out["evaluasi_terisi"] = await db.evaluasi_sikap.count_documents({"deleted": {"$ne": True}})
-    if can_read(role, "tanya_kabar"):
-        out["tanya_kabar_baru"] = await db.tanya_kabar.count_documents({"status": "baru"})
     if can_read(role, "tabsis"):
         agg = await db.tabungan.aggregate([{"$group": {"_id": None,
                                                         "masuk": {"$sum": {"$cond": [{"$eq": ["$tipe", "setor"]}, "$nominal", 0]}},

@@ -6,7 +6,6 @@ load_dotenv(ROOT_DIR / '.env')
 import os
 import io
 import uuid
-import random
 import logging
 from datetime import datetime, timezone, timedelta
 from typing import List, Optional, Literal
@@ -14,7 +13,6 @@ from typing import List, Optional, Literal
 import jwt
 import bcrypt
 import secrets
-import hashlib
 import requests
 import pandas as pd
 from permissions import level, matrix_for, ROLE_LABELS, SANTRI_BASIC_FIELDS
@@ -22,7 +20,7 @@ from fastapi import FastAPI, APIRouter, HTTPException, Depends, Request, UploadF
 from fastapi.responses import StreamingResponse
 from starlette.middleware.cors import CORSMiddleware
 from motor.motor_asyncio import AsyncIOMotorClient
-from pydantic import BaseModel, Field, EmailStr, ConfigDict
+from pydantic import BaseModel, EmailStr
 
 # reportlab imports
 from reportlab.lib import colors
@@ -1375,7 +1373,6 @@ async def seed():
             })
 
     # Seed kegiatan
-    from datetime import date as _date
     today = now_utc().date()
     seed_kegiatan = [
         ("Ujian Semester Ganjil", "ujian", (today + timedelta(days=14)).isoformat(), (today + timedelta(days=25)).isoformat(),
