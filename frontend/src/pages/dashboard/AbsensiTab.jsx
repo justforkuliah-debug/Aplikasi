@@ -1,12 +1,12 @@
-import { useEffect, useState, useMemo } from "react";
-import { api, formatErr } from "@/lib/api";
+import { useEffect, useState, useMemo, useRef } from "react";
+import { api, API_BASE, formatErr } from "@/lib/api";
 import { Card, CardContent } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { toast } from "sonner";
-import { CheckCircle2, Save } from "lucide-react";
+import { CheckCircle2, Save, Download, Upload as UploadIcon } from "lucide-react";
 
 const STATUSES = [
   { value: "hadir", label: "Hadir", color: "bg-emerald-100 text-emerald-800 border-emerald-200" },
@@ -19,8 +19,28 @@ export default function AbsensiTab() {
   const [santri, setSantri] = useState([]);
   const [tanggal, setTanggal] = useState(new Date().toISOString().slice(0, 10));
   const [semester, setSemester] = useState("Ganjil 2024/2025");
-  const [rows, setRows] = useState({});  // santri_id -> {status, catatan}
+  const [rows, setRows] = useState({});
   const [saving, setSaving] = useState(false);
+  const excelInput = useRef();
+
+  const downloadTemplate = () => {
+    const token = localStorage.getItem("token");
+    fetch(`${API_BASE}/absensi/template`, { headers: { Authorization: `Bearer ${token}` } })
+      .then((r) => r.blob()).then((b) => {
+        const url = URL.createObjectURL(b);
+        const a = document.createElement("a"); a.href = url; a.download = "template_absensi.xlsx"; a.click();
+      });
+  };
+  const uploadExcel = async (e) => {
+    const f = e.target.files[0]; if (!f) return;
+    const fd = new FormData(); fd.append("file", f);
+    try {
+      const { data } = await api.post("/absensi/upload", fd);
+      toast.success(`Absensi Excel diproses: ${data.diproses} baris`);
+      if (data.dilewati > 0) toast.warning(`${data.dilewati} baris dilewati`);
+    } catch (err) { toast.error(formatErr(err)); }
+    e.target.value = "";
+  };
 
   useEffect(() => {
     api.get("/santri").then((r) => {
@@ -75,9 +95,14 @@ export default function AbsensiTab() {
             <h3 className="font-display text-xl font-semibold text-slate-900">Absensi Harian</h3>
             <p className="text-sm text-slate-500">Catat kehadiran santri lembaga Anda. Data ini akan direkap otomatis di rapor.</p>
           </div>
-          <Button data-testid="absensi-simpan" onClick={submit} disabled={saving} className="bg-emerald-700 hover:bg-emerald-800">
-            <Save className="w-4 h-4 mr-2"/> {saving ? "Menyimpan..." : "Simpan Absensi"}
-          </Button>
+          <div className="flex gap-2 flex-wrap">
+            <Button data-testid="absensi-template" variant="outline" onClick={downloadTemplate}><Download className="w-4 h-4 mr-2"/> Template Excel</Button>
+            <Button data-testid="absensi-upload-excel" variant="outline" onClick={() => excelInput.current.click()}><UploadIcon className="w-4 h-4 mr-2"/> Unggah Excel</Button>
+            <input ref={excelInput} type="file" accept=".xlsx,.xls" hidden onChange={uploadExcel}/>
+            <Button data-testid="absensi-simpan" onClick={submit} disabled={saving} className="bg-emerald-700 hover:bg-emerald-800">
+              <Save className="w-4 h-4 mr-2"/> {saving ? "Menyimpan..." : "Simpan Absensi"}
+            </Button>
+          </div>
         </div>
 
         <div className="grid md:grid-cols-3 gap-3 mb-5">

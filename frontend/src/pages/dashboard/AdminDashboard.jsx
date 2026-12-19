@@ -15,6 +15,8 @@ import { Avatar, AvatarImage, AvatarFallback } from "@/components/ui/avatar";
 import RichTextEditor from "@/components/RichTextEditor";
 import StatistikNilai from "@/components/StatistikNilai";
 import KegiatanTab from "@/pages/dashboard/KegiatanTab";
+import PrestasiTab from "@/pages/dashboard/PrestasiTab";
+import TabunganTab from "@/pages/dashboard/TabunganTab";
 import { toast } from "sonner";
 import { Download, Upload, Plus, Users, Building2, FileText, Newspaper, Search, Camera, Send } from "lucide-react";
 
@@ -43,6 +45,8 @@ export default function AdminDashboard() {
           <TabsTrigger value="santri" data-testid="admin-tab-santri">Data Santri</TabsTrigger>
           <TabsTrigger value="lembaga" data-testid="admin-tab-lembaga">Lembaga</TabsTrigger>
           <TabsTrigger value="statistik" data-testid="admin-tab-statistik">Statistik</TabsTrigger>
+          <TabsTrigger value="prestasi" data-testid="admin-tab-prestasi">Prestasi</TabsTrigger>
+          <TabsTrigger value="tabungan" data-testid="admin-tab-tabungan">Tabungan</TabsTrigger>
           <TabsTrigger value="kegiatan" data-testid="admin-tab-kegiatan">Kegiatan</TabsTrigger>
           <TabsTrigger value="berita" data-testid="admin-tab-berita">Berita</TabsTrigger>
           <TabsTrigger value="pendaftaran" data-testid="admin-tab-pendaftaran">Pendaftaran</TabsTrigger>
@@ -50,6 +54,8 @@ export default function AdminDashboard() {
         <TabsContent value="santri"><SantriTab /></TabsContent>
         <TabsContent value="lembaga"><LembagaTab /></TabsContent>
         <TabsContent value="statistik"><StatistikNilai title="Rata-rata Nilai per Mata Pelajaran (Seluruh Lembaga)"/></TabsContent>
+        <TabsContent value="prestasi"><PrestasiTab /></TabsContent>
+        <TabsContent value="tabungan"><TabunganTab /></TabsContent>
         <TabsContent value="kegiatan"><KegiatanTab /></TabsContent>
         <TabsContent value="berita"><BeritaTab /></TabsContent>
         <TabsContent value="pendaftaran"><PendaftaranTab /></TabsContent>

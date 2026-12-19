@@ -11,6 +11,8 @@ import { toast } from "sonner";
 import { Download, Upload, Users, FileSpreadsheet, Search } from "lucide-react";
 import StatistikNilai from "@/components/StatistikNilai";
 import AbsensiTab from "@/pages/dashboard/AbsensiTab";
+import PrestasiTab from "@/pages/dashboard/PrestasiTab";
+import TabunganTab from "@/pages/dashboard/TabunganTab";
 
 export default function LembagaDashboard() {
   const [stats, setStats] = useState({});
@@ -73,6 +75,8 @@ export default function LembagaDashboard() {
         <TabsList className="bg-white border border-slate-200 p-1 rounded-xl flex-wrap h-auto">
           <TabsTrigger value="nilai" data-testid="lembaga-tab-nilai">Input Nilai</TabsTrigger>
           <TabsTrigger value="absensi" data-testid="lembaga-tab-absensi">Absensi</TabsTrigger>
+          <TabsTrigger value="prestasi" data-testid="lembaga-tab-prestasi">Prestasi</TabsTrigger>
+          <TabsTrigger value="tabungan" data-testid="lembaga-tab-tabungan">Tabungan</TabsTrigger>
           <TabsTrigger value="statistik" data-testid="lembaga-tab-statistik">Statistik</TabsTrigger>
           <TabsTrigger value="santri" data-testid="lembaga-tab-santri">Santri Saya</TabsTrigger>
         </TabsList>
@@ -96,6 +100,8 @@ export default function LembagaDashboard() {
         </TabsContent>
 
         <TabsContent value="absensi"><AbsensiTab /></TabsContent>
+        <TabsContent value="prestasi"><PrestasiTab /></TabsContent>
+        <TabsContent value="tabungan"><TabunganTab /></TabsContent>
         <TabsContent value="statistik"><StatistikNilai title="Rata-rata Nilai per Mata Pelajaran (Lembaga Anda)"/></TabsContent>
 
         <TabsContent value="santri">

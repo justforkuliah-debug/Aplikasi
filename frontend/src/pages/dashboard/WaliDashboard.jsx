@@ -10,8 +10,9 @@ import { Badge } from "@/components/ui/badge";
 import { Tabs, TabsList, TabsTrigger, TabsContent } from "@/components/ui/tabs";
 import { Avatar, AvatarImage, AvatarFallback } from "@/components/ui/avatar";
 import { KegiatanCard } from "@/pages/Kalender";
+import { rupiah } from "@/pages/dashboard/TabunganTab";
 import { toast } from "sonner";
-import { Link2, GraduationCap, Sparkles, FileDown, Send, CalendarDays } from "lucide-react";
+import { Link2, GraduationCap, Sparkles, FileDown, Send, CalendarDays, Award, Wallet, ArrowDownCircle, ArrowUpCircle } from "lucide-react";
 
 export default function WaliDashboard() {
   const { user, refresh } = useAuth();
@@ -109,14 +110,93 @@ export default function WaliDashboard() {
   );
 }
 
+function PrestasiCard({ nis, prestasi }) {
+  return (
+    <Card className="rounded-2xl" data-testid={`wali-prestasi-${nis}`}>
+      <CardContent className="p-6">
+        <div className="flex items-center gap-2 mb-4">
+          <Award className="w-5 h-5 text-amber-600"/>
+          <h4 className="font-display text-lg font-semibold text-slate-900">Prestasi ({prestasi.length})</h4>
+        </div>
+        {prestasi.length === 0 ? (
+          <div className="text-slate-500 py-4 text-center" data-testid={`wali-prestasi-empty-${nis}`}>Belum ada prestasi tercatat.</div>
+        ) : (
+          <div className="space-y-3 max-h-80 overflow-y-auto pr-1">
+            {prestasi.map((p) => (
+              <div key={p.id} className="flex gap-3 rounded-xl border border-slate-200 p-3" data-testid={`wali-prestasi-item-${p.id}`}>
+                {p.sertifikat_url ? (
+                  <a href={p.sertifikat_url} target="_blank" rel="noreferrer" data-testid={`wali-sertifikat-${p.id}`} className="flex-shrink-0">
+                    <img src={p.sertifikat_url} alt={`Sertifikat ${p.judul}`} className="w-16 h-16 rounded-lg object-cover border border-slate-200 hover:opacity-80 transition-opacity"/>
+                  </a>
+                ) : (
+                  <div className="w-16 h-16 rounded-lg bg-amber-50 grid place-items-center flex-shrink-0"><Award className="w-6 h-6 text-amber-500"/></div>
+                )}
+                <div className="min-w-0">
+                  <div className="font-medium text-slate-900">{p.judul}</div>
+                  <div className="mt-1 flex flex-wrap gap-1.5">
+                    <Badge variant="outline" className="capitalize text-emerald-700 border-emerald-200 bg-emerald-50">{p.kategori}</Badge>
+                    <Badge variant="outline" className="capitalize">{p.tingkat}</Badge>
+                    <span className="text-xs text-slate-500 self-center">{p.tanggal}</span>
+                  </div>
+                  {p.deskripsi && <p className="text-sm text-slate-600 mt-1">{p.deskripsi}</p>}
+                </div>
+              </div>
+            ))}
+          </div>
+        )}
+      </CardContent>
+    </Card>
+  );
+}
+
+function TabunganCard({ nis, tabungan }) {
+  return (
+    <Card className="rounded-2xl" data-testid={`wali-tabungan-${nis}`}>
+      <CardContent className="p-6">
+        <div className="flex items-center gap-2 mb-4">
+          <Wallet className="w-5 h-5 text-emerald-700"/>
+          <h4 className="font-display text-lg font-semibold text-slate-900">Buku Tabungan</h4>
+        </div>
+        <div className="rounded-xl bg-emerald-800 text-white p-4 mb-4">
+          <div className="text-xs uppercase tracking-wider text-emerald-200">Saldo Saat Ini</div>
+          <div className="font-display text-2xl font-bold mt-1" data-testid={`wali-saldo-${nis}`}>{rupiah(tabungan.saldo)}</div>
+        </div>
+        {tabungan.transaksi.length === 0 ? (
+          <div className="text-slate-500 py-4 text-center" data-testid={`wali-tabungan-empty-${nis}`}>Belum ada transaksi.</div>
+        ) : (
+          <div className="space-y-2 max-h-60 overflow-y-auto pr-1">
+            {tabungan.transaksi.map((t) => (
+              <div key={t.id} className="flex items-center gap-3 rounded-lg border border-slate-100 px-3 py-2" data-testid={`wali-transaksi-${t.id}`}>
+                {t.tipe === "setor" ? <ArrowDownCircle className="w-5 h-5 text-emerald-600"/> : <ArrowUpCircle className="w-5 h-5 text-red-600"/>}
+                <div className="flex-1 min-w-0">
+                  <div className="text-sm font-medium text-slate-800 capitalize">{t.tipe}{t.catatan ? ` · ${t.catatan}` : ""}</div>
+                  <div className="text-xs text-slate-500">{new Date(t.tanggal).toLocaleString("id-ID", { dateStyle: "medium", timeStyle: "short" })}</div>
+                </div>
+                <div className={`text-sm font-semibold ${t.tipe === "setor" ? "text-emerald-700" : "text-red-700"}`}>
+                  {t.tipe === "setor" ? "+" : "−"}{rupiah(t.nominal)}
+                </div>
+              </div>
+            ))}
+          </div>
+        )}
+        <p className="text-xs text-slate-400 mt-3">Setoran dan penarikan dicatat oleh pihak pesantren.</p>
+      </CardContent>
+    </Card>
+  );
+}
+
 function AnakDetail({ santri }) {
   const [data, setData] = useState(null);
   const [absensi, setAbsensi] = useState(null);
+  const [prestasi, setPrestasi] = useState([]);
+  const [tabungan, setTabungan] = useState({ saldo: 0, transaksi: [] });
   const [downloading, setDownloading] = useState(false);
   const [sending, setSending] = useState(false);
   useEffect(() => {
     api.get(`/nilai/santri/${santri.id}`).then((r) => setData(r.data));
     api.get(`/absensi/santri/${santri.id}`).then((r) => setAbsensi(r.data)).catch(() => setAbsensi({records:[], summary:{}}));
+    api.get(`/prestasi/santri/${santri.id}`).then((r) => setPrestasi(r.data)).catch(() => setPrestasi([]));
+    api.get(`/tabungan/santri/${santri.id}`).then((r) => setTabungan(r.data)).catch(() => setTabungan({saldo:0, transaksi:[]}));
   }, [santri.id]);
 
   const downloadRapor = async () => {
@@ -198,6 +278,11 @@ function AnakDetail({ santri }) {
           )}
         </CardContent>
       </Card>
+
+      <div className="grid lg:grid-cols-2 gap-4">
+        <PrestasiCard nis={santri.nis} prestasi={prestasi}/>
+        <TabunganCard nis={santri.nis} tabungan={tabungan}/>
+      </div>
 
       <Card className="rounded-2xl">
         <CardContent className="p-6">
