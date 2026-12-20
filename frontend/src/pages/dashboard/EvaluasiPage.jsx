@@ -29,21 +29,29 @@ function EvaluasiForm() {
   useEffect(() => { api.get("/evaluasi-sikap/aspek").then((r) => setAspek(r.data)); }, []);
   useEffect(() => {
     if (!santriId) { setRiwayat([]); return; }
-    api.get(`/evaluasi-sikap/santri/${santriId}`).then((r) => {
+    let stale = false;
+    const t = setTimeout(() => api.get(`/evaluasi-sikap/santri/${santriId}`).then((r) => {
+      if (stale) return;
       setRiwayat(r.data);
       const cur = r.data.find((e) => e.periode === periode);
-      setNilai(cur?.nilai || {}); setCatatan(cur?.catatan || "");
-    });
+      if (cur) { setNilai(cur.nilai); setCatatan(cur.catatan || ""); }
+    }), 400);
+    return () => { stale = true; clearTimeout(t); };
   }, [santriId, periode]);
+  const pickSantri = (id) => { setSantriId(id); setNilai({}); setCatatan(""); };
   const save = async () => {
     const clean = Object.fromEntries(Object.entries(nilai).filter(([, v]) => v !== "").map(([k, v]) => [k, Number(v)]));
-    try { await api.post("/evaluasi-sikap", { santri_id: santriId, periode, nilai: clean, catatan }); toast.success("Evaluasi disimpan"); }
+    try {
+      const { data } = await api.post("/evaluasi-sikap", { santri_id: santriId, periode, nilai: clean, catatan });
+      toast.success("Evaluasi disimpan");
+      setRiwayat((rw) => [data, ...rw.filter((e) => e.periode !== data.periode)]);
+    }
     catch (e) { toast.error(formatErr(e)); }
   };
   return (
     <Card className="rounded-2xl"><CardContent className="p-6 space-y-5">
       <div className="flex flex-wrap gap-3 items-end">
-        <SantriSelect value={santriId} onChange={setSantriId}/>
+        <SantriSelect value={santriId} onChange={pickSantri}/>
         <div className="space-y-1.5"><Label className="text-xs text-slate-500">Periode</Label><Input data-testid="evaluasi-periode" value={periode} onChange={(e) => setPeriode(e.target.value)}/></div>
         {santriId && <Button variant="outline" data-testid="evaluasi-pdf" onClick={() => downloadFile(`/evaluasi-sikap/santri/${santriId}/pdf`, "evaluasi_sikap.pdf")}><FileDown className="w-4 h-4 mr-1"/> PDF</Button>}
       </div>

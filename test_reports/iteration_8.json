@@ -1,0 +1,51 @@
+{
+  "summary": "Iteration 8 – full RBAC regression (backend + frontend). New pytest suite /app/backend/tests/test_iter9_rbac_full.py has 19 tests and all pass (100%). The tests cover: (a) the 403 matrix for every lembaga role, including dashboard/ringkasan containing only each role's own sections; (b) R roles cannot write santri and only see basic fields; (c) wali scoping, which covers own vs other child, 403 on all writes and admin endpoints, and own-child ringkasan and PDFs working; login with email, 08/62/+62 HP and child NIS; /auth/register returns 404/405; the /auth/me matrix; Tanya Kabar returns 404; KMI santri CRUD with EMIS fields, soft delete, audit, Excel import and EMIS export; nilai upload creating a wali notification; absensi kelas vs asrama split, batch and upload; Pengasuhan pelanggaran/aktivitas CRUD, prestasi with certificate, evaluasi predikat boundaries (85/70/55) and 1-100 validation, and a status endpoint with no scores; Bahasa CRUD for its 3 kinds; Yayasan tabsis setor/tarik (insufficient balance rejected) with audit, and pembangunan/administrasi CRUD; accounts: super admin creates staff and changes role, resets password, deactivates (login 403, old token 401) and deletes (not self); KMI gets 403 on staff/role/delete and 404 on staff targets, can create, link and reset wali accounts, and GET /users returns only walis; notifications and marking them read. Frontend (Playwright): sidebar menus are exactly correct for all 5 staff roles; forbidden /dashboard/{path} shows 'Anda tidak memiliki akses ke halaman ini' (wali included); santri add/edit/delete buttons are hidden for pengasuhan/yayasan/bahasa; the wali mobile dashboard works (child picker, profile, nilai and rapor PDF, saldo, tabsis PDF download, notification bell, count and panel, count cleared on open, no horizontal overflow); the Akun page hides akun-add-staf and akun-delete for KMI and shows them for super; KMI created a wali through the UI and super deleted it through the UI, and the audit row is visible; Evaluasi UI save works with predikat badges; a Pelanggaran record can be added and deleted through the UI; Yayasan tabsis setor works through the UI. Main bug found: race condition in the Evaluasi form that can silently save an evaluation with empty scores. There is also a semester ordering bug.",
+  "backend_issues": {
+    "critical": [],
+    "minor": [
+      {"endpoint": "GET /api/dashboard/ringkasan (akademik.semester_terbaru), GET /api/wali/anak/{id}/ringkasan (akademik.semester)", "issue": "The 'latest semester' is picked by plain string sort (sorted(sems)[-1]). 'TEST_Sem' and 'Genap 2024/2025' therefore sort above 'Ganjil 2025/2026'. KMI ringkasan currently shows 'Progres input nilai · TEST_Sem' because of leftover nilai from an earlier iteration (santri TEST0aeace). Fix: order by created_at, or parse the academic year and then Ganjil/Genap."},
+      {"endpoint": "POST /api/evaluasi-sikap", "issue": "Accepts nilai={} and saves an evaluation with no scores. Require at least one aspect."},
+      {"endpoint": "POST /api/auth/login", "issue": "No brute-force lockout or rate limit on failed logins (playbook check 4 fails). Auth uses a Bearer token in JSON/localStorage, not httpOnly cookies. CORS is '*' with allow_credentials=False, which is consistent with Bearer tokens. The bcrypt $2b$ check and the idempotent seed (_ensure_seed_account never overwrites a strong existing password) are OK."},
+      {"endpoint": "GET /api/auth/me & login (wali linked_santri)", "issue": "Returns full santri documents, including internal foto_path (storage key) and kode_unik. Strip foto_path the way wali_ringkasan does."},
+      {"endpoint": "DELETE /api/users/{id}", "issue": "The last-super-admin guard counts only active super admins. Deleting an inactive super admin while exactly 1 active one exists is wrongly blocked. Edge case."},
+      {"endpoint": "POST /api/santri", "issue": "Re-creating a NIS that belongs to a soft-deleted santri silently revives the old record (same id, so old nilai, tabsis and wali links come back). Make sure this is intended."}
+    ]
+  },
+  "frontend_issues": {
+    "ui_bugs": [
+      {"component": "EvaluasiPage EvaluasiForm", "issue": "Race condition: useEffect([santriId, periode]) refetches on every periode keystroke and then calls setNilai(cur?.nilai || {}). If the user enters scores before the last fetch resolves, all scores are wiped. Reproduced with Playwright: periode filled and scores entered right away; the save toast said 'Evaluasi disimpan' but the backend stored nilai={}. With a 2s wait it saves correctly. Fix: debounce periode, ignore stale responses (abort or request id), and do not overwrite values the user has typed. Also refresh riwayat after save.", "selector": "[data-testid=evaluasi-periode], [data-testid^=aspek-], [data-testid=evaluasi-save]", "priority": "HIGH"}
+    ],
+    "integration_issues": [],
+    "design_issues": [
+      {"screen": "RecordsPage tables (pelanggaran/bahasa/aktivitas/pembangunan)", "issues": ["Every cell has the 'capitalize' class, so free-text fields (deskripsi, tindakan, catatan, judul) are shown Title Cased ('Terlambat Datang Ke Masjid'). Apply it only to enum badges."]},
+      {"screen": "AbsensiTab (KMI kelas / Pengasuhan asrama)", "issues": ["Uses the native browser date picker (input type=date) instead of the shadcn Calendar/Popover."]},
+      {"screen": "Data Santri page as super_admin", "issues": ["The eyebrow badge says 'KMI' for the super admin."]},
+      {"screen": "Akun page", "issues": ["The 'Login' column shows the email for walis that have one, while walis actually log in with HP or NIS. Show no_hp for walis.", "The initial password input is type=text (visible). Acceptable for admin hand-off, but consider a show/hide toggle."]}
+    ]
+  },
+  "test_report_links": ["/app/backend/tests/test_iter9_rbac_full.py", "/app/test_reports/pytest/pytest_iter9.xml"],
+  "action_items": [
+    "Fix the EvaluasiForm race condition (debounce periode, ignore stale fetches, do not clobber typed nilai) and reject empty nilai in POST /api/evaluasi-sikap",
+    "Fix 'latest semester' selection in dashboard/ringkasan and wali ringkasan (do not sort semester strings lexically)",
+    "Add a login brute-force lockout or rate limit (e.g., 5 failures per identifier/IP leads to a 15 min lock)",
+    "Strip foto_path from linked_santri in /auth/me and the login response",
+    "Remove the 'capitalize' class from free-text cells in RecordsTable",
+    "Optional: replace the native date input in AbsensiTab with the shadcn Calendar; show no_hp in the Akun Login column for walis; fix the last-super-admin guard for inactive targets",
+    "Optional cleanup of stale test data from earlier iterations (not created this run): 7+ active 'TEST_Isolated' santri, the 'TEST_Sem' nilai for santri TEST0aeace, a 'TEST_MAPEL' nilai on seed santri 20240001 (shown to wali), several 'RS test_rs_*@example.com' wali accounts with no santri, and seed santri 20240001's foto_url, which points to a 68-byte test PNG so the avatar looks blank"
+  ],
+  "critical_code_review_comments": [
+    "permissions.py is a clean, deny-by-default central matrix. require_perm, check_perm and assert_santri_access are applied consistently. No RBAC bypass was found in the endpoints tested.",
+    "server.py is 1414 lines (over 700). Split it into routers (auth, santri, akademik, absensi, tabsis, konten).",
+    "No audit entries for nilai upload, prestasi create/delete or absensi. Only santri, tabsis, records, evaluasi and users are audited. Fine per the requirements (Tabsis & Data Santri), but worth noting.",
+    "Tabsis 'tarik' checks the balance and then inserts, with no atomicity. Two concurrent withdrawals could overdraw.",
+    "POST /santri/{id}/foto does not check deleted:false."
+  ],
+  "updated_files": ["/app/backend/tests/test_iter9_rbac_full.py"],
+  "success_rate": {"backend": "100% (19/19 pytest)", "frontend": "~93% (all RBAC/UI flows pass; Evaluasi form race bug)"},
+  "test_credentials": "Used /app/memory/test_credentials.md QA accounts (qa.super, qa.lembaga, qa.pengasuhan, qa.yayasan, qa.bahasa, wali 081299990002/NIS 20240001, wali2 081299990003). No passwords of existing accounts were changed.",
+  "seed_data_creation": "Test-created and then cleaned up: TEST santri (soft-deleted), TEST staff/wali accounts (deleted via API/UI), records (soft-deleted), the prestasi (deleted), my TEST_Sem nilai doc (deleted by exact filter). Remaining artefacts: tabsis transactions and evaluasi on soft-deleted TEST santri, and in-app notifications on the QA wali accounts (TEST_ texts). Seed santri 20240001/20240002 were not edited (kelas 8A/7B and asrama intact).",
+  "retest_needed": true,
+  "should_main_agent_self_test": true,
+  "context_for_next_testing_agent": "Run: cd /app/backend && python -m pytest tests/test_iter9_rbac_full.py -p no:xdist -q (about 2.5 min). It creates its own TEST santri for the 'other child' cases and cleans up. Old test files (backend_test.py, test_iter5..8) use removed flows or qa.admin creds and should be considered stale. test_iter8_rbac.py uses qa.admin@, which the user changed. Frontend testids verified: menu-*, sidebar, role-label, login-email/password/submit, wali-anak-{nis}, wali-profil, wali-nilai, wali-rapor-pdf, wali-evaluasi, wali-evaluasi-pdf (only rendered when an evaluasi exists), wali-saldo, wali-tabsis-pdf, notif-bell, notif-count, notif-panel, akun-add-wali, akun-add-staf, akun-delete-{id}, akun-row-{id}, evaluasi-*, aspek-*, add-{kind}, field-{name}, record-save, tabungan-*. Note that RecordsTable cells use CSS capitalize, so inner_text is title-cased.",
+  "rca of the issue": "Evaluasi empty save: EvaluasiPage.jsx lines 30-37. The effect depends on periode, so each keystroke fires GET /evaluasi-sikap/santri/{id}, and a late response runs setNilai({}) when no evaluation exists for the partially typed periode. Repro: select a santri, type a new periode, enter aspect scores immediately and click save. The backend stores nilai={} because POST does not require any aspect. Mitigation: AbortController or a stale-response guard plus a debounce, and server-side validation that nilai is not empty."
+}

@@ -1,5 +1,6 @@
 """RBAC module routes. Every route checks the central PERMISSIONS matrix via require_perm / check_perm."""
 import io
+import re
 import uuid
 from typing import Dict, List, Optional
 
@@ -199,6 +200,8 @@ async def evaluasi_status(periode: str, user: dict = Depends(require_perm("evalu
 @api.post("/evaluasi-sikap")
 async def simpan_evaluasi(body: EvaluasiIn, user: dict = Depends(require_perm("evaluasi", write=True))):
     santri = await assert_santri_access(user, body.santri_id)
+    if not body.nilai:
+        raise HTTPException(400, "Isi minimal satu aspek penilaian")
     unknown = set(body.nilai) - set(ALL_ASPEK)
     if unknown:
         raise HTTPException(400, f"Aspek tidak dikenal: {', '.join(unknown)}")
@@ -461,6 +464,12 @@ async def list_audit(module: Optional[str] = None, user: dict = Depends(require_
     return await db.audit_logs.find(q, {"_id": 0}).sort("created_at", -1).to_list(500)
 
 
+def semester_key(sem: str) -> tuple:
+    """'Ganjil 2025/2026' < 'Genap 2025/2026' < 'Ganjil 2026/2027'; unparsable labels sort first."""
+    m = re.search(r"(\d{4})", sem or "")
+    return (int(m.group(1)) if m else -1, 1 if "genap" in (sem or "").lower() else 0, sem or "")
+
+
 # ---------- Dashboard ringkasan per role ----------
 async def _recent_records(kind: str, n: int = 5) -> list:
     return await _attach_santri_names(await db.records.find({"kind": kind, "deleted": {"$ne": True}}, {"_id": 0}).sort("tanggal", -1).to_list(n))
@@ -473,7 +482,7 @@ async def ringkasan(user: dict = Depends(require_perm("santri", staff_only=True)
     out["total_santri"] = total_santri
     if can_read(role, "akademik"):
         sems = await db.nilai.distinct("semester")
-        latest = sorted(sems)[-1] if sems else None
+        latest = max(sems, key=semester_key) if sems else None
         dinilai = len(await db.nilai.distinct("santri_id", {"semester": latest})) if latest else 0
         out["akademik"] = {"semester_terbaru": latest, "santri_dinilai": dinilai, "rapor_siap": dinilai,
                            "progres_nilai": round(100 * dinilai / total_santri) if total_santri else 0}
@@ -514,8 +523,8 @@ async def wali_ringkasan(santri_id: str, user: dict = Depends(get_current_user))
     santri = await assert_santri_access(user, santri_id)
     santri.pop("foto_path", None)
     nilai = await db.nilai.find({"santri_id": santri_id}, {"_id": 0}).to_list(500)
-    sems = sorted({n["semester"] for n in nilai})
-    latest_sem = sems[-1] if sems else None
+    sems = {n["semester"] for n in nilai}
+    latest_sem = max(sems, key=semester_key) if sems else None
 
     async def recs(kind: str, n: int = 5):
         return await db.records.find({"kind": kind, "santri_id": santri_id, "deleted": {"$ne": True}}, {"_id": 0}).sort(

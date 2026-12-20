@@ -33,6 +33,7 @@ PERMISSIONS = {
     # Keuangan santri / Tabsis
     "tabsis":      {"yayasan": "F", "wali_santri": "R*"},
     # Pembangunan, program masa depan, administrasi pondok
+    "keuangan": {"yayasan": "F"},
     "pembangunan": {"yayasan": "F"},
     # Akun wali santri (dibuat oleh KMI atau super_admin)
     "akun_wali":   {"kmi": "F"},

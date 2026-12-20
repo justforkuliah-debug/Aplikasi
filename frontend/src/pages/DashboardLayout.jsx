@@ -12,6 +12,7 @@ import { PelanggaranPage, BahasaPage, PembangunanPage } from "@/pages/dashboard/
 import EvaluasiPage from "@/pages/dashboard/EvaluasiPage";
 import AkunPage from "@/pages/dashboard/AkunPage";
 import AuditPage from "@/pages/dashboard/AuditPage";
+import KeuanganPage from "@/pages/dashboard/KeuanganPage";
 import KontenPage from "@/pages/dashboard/KontenPage";
 import PrestasiTab from "@/pages/dashboard/PrestasiTab";
 import TabunganTab from "@/pages/dashboard/TabunganTab";
@@ -20,7 +21,7 @@ import WaliDashboard from "@/pages/dashboard/WaliDashboard";
 const PAGES = {
   "": RingkasanPage, santri: SantriPage, akademik: AkademikPage, pelanggaran: PelanggaranPage, prestasi: PrestasiTab,
   evaluasi: EvaluasiPage, bahasa: BahasaPage, tabsis: TabunganTab,
-  pembangunan: PembangunanPage, akun: AkunPage, konten: KontenPage, audit: AuditPage,
+  keuangan: KeuanganPage, pembangunan: PembangunanPage, akun: AkunPage, konten: KontenPage, audit: AuditPage,
 };
 
 const Guard = ({ module, children }) => {

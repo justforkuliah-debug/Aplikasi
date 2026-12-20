@@ -1,4 +1,4 @@
-import { LayoutDashboard, Users, GraduationCap, ShieldAlert, Trophy, HeartHandshake, Languages, Wallet, Building, UserCog, Globe, History } from "lucide-react";
+import { Landmark, LayoutDashboard, Users, GraduationCap, ShieldAlert, Trophy, HeartHandshake, Languages, Wallet, Building, UserCog, Globe, History } from "lucide-react";
 
 export const level = (user, module) => (user?.permissions || {})[module] || "X";
 export const canRead = (user, module) => level(user, module) !== "X";
@@ -13,6 +13,7 @@ export const MENU = [
   { path: "evaluasi", label: "Evaluasi Sikap & Aktivitas", icon: HeartHandshake, module: "evaluasi" },
   { path: "bahasa", label: "Disiplin Bahasa", icon: Languages, module: "bahasa" },
   { path: "tabsis", label: "Keuangan / Tabsis", icon: Wallet, module: "tabsis" },
+  { path: "keuangan", label: "Keuangan Pondok", icon: Landmark, module: "keuangan" },
   { path: "pembangunan", label: "Pembangunan & Administrasi", icon: Building, module: "pembangunan" },
   { path: "akun", label: "Akun & Hak Akses", icon: UserCog, module: "akun_wali" },
   { path: "konten", label: "Konten Website", icon: Globe, module: "konten" },

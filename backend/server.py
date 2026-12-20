@@ -1170,6 +1170,7 @@ async def delete_kegiatan(kegiatan_id: str, _: dict = Depends(require_perm("kont
     return {"message": "Kegiatan dihapus"}
 
 import modules  # noqa: E402,F401  (registers RBAC module routes on `api`)
+import keuangan  # noqa: E402
 
 app.include_router(api)
 
@@ -1406,6 +1407,7 @@ async def startup_event():
         await migrate_rbac()
         await seed()
         await migrate_brand_name()
+        await keuangan.seed_keuangan()
     except Exception as e:
         logger.error(f"Seed gagal: {e}")
 
